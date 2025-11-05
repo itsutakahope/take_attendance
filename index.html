@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <title>教會點名暨會友關懷系統</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  
+  <style>
+    /* 基本樣式與動畫 */
+    body { font-family: 'Inter', sans-serif; }
+    .view { display: none; }
+    .active-view { display: block; }
+    .sidebar-icon {
+      transition: all 0.2s ease-in-out;
+    }
+    .sidebar-icon:hover {
+      background-color: #38bdf8; /* light-blue-400 */
+      color: white;
+    }
+    .active-link {
+        background-color: #0ea5e9; /* sky-500 */
+        color: white;
+    }
+    /* 載入動畫 */
+    .loader {
+        border: 5px solid #f3f3f3;
+        border-radius: 50%;
+        border-top: 5px solid #3498db;
+        width: 50px;
+        height: 50px;
+        animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    #loading-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background-color: rgba(255, 255, 255, 0.8);
+        z-index: 9999;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+  </style>
+</head>
+<body class="bg-gray-100">
+
+  <!-- 載入覆蓋層 -->
+  <div id="loading-overlay">
+    <div class="loader"></div>
+  </div>
+
+  <div id="app-container" class="hidden">
+    <div class="flex h-screen">
+      <!-- Sidebar -->
+      <nav id="sidebar" class="w-16 bg-sky-600 text-white flex flex-col items-center py-4 space-y-4">
+          <div class="text-2xl font-bold mb-4">
+              <i class="fa-solid fa-church"></i>
+          </div>
+          <a href="#" id="nav-attendance" class="sidebar-icon p-3 rounded-lg" title="聚會點名"><i class="fas fa-check-square fa-lg"></i></a>
+          <a href="#" id="nav-members" class="sidebar-icon p-3 rounded-lg" title="會友管理"><i class="fas fa-users fa-lg"></i></a>
+          <a href="#" id="nav-reports" class="sidebar-icon p-3 rounded-lg" title="報表統計"><i class="fas fa-chart-bar fa-lg"></i></a>
+          <div class="flex-grow"></div>
+          <div class="p-3">
+              <span id="user-name-display" class="text-sm"></span>
+          </div>
+      </nav>
+
+      <!-- Main Content -->
+      <main class="flex-1 p-6 overflow-auto">
+        
+        <!-- View: 聚會點名 -->
+        <div id="view-attendance" class="view">
+          <h1 class="text-2xl font-bold mb-4">聚會點名</h1>
+          <div class="bg-white p-4 rounded-lg shadow-md">
+            <div class="flex space-x-4 mb-4">
+              <input type="date" id="attendance-date" class="border p-2 rounded-md">
+              <select id="event-select" class="border p-2 rounded-md flex-grow"></select>
+              <button id="load-attendance-btn" class="bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600">載入名單</button>
+            </div>
+            <div id="attendance-list" class="mt-4 max-h-96 overflow-y-auto"></div>
+            <div class="mt-4 text-right">
+              <button id="save-attendance-btn" class="bg-green-500 text-white px-6 py-2 rounded-md hover:bg-green-600 hidden">儲存點名</button>
+            </div>
+          </div>
+        </div>
+        
+        <!-- View: 會友管理 -->
+        <div id="view-members" class="view">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-2xl font-bold">會友管理</h1>
+                <button id="add-member-btn" class="bg-indigo-500 text-white px-4 py-2 rounded-md hover:bg-indigo-600"><i class="fas fa-plus mr-2"></i>新增會友</button>
+            </div>
+            <div class="bg-white p-4 rounded-lg shadow-md">
+                <input type="text" id="member-search" class="border p-2 rounded-md w-full mb-4" placeholder="搜尋姓名、小組...">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full bg-white">
+                        <thead class="bg-gray-200">
+                            <tr>
+                                <th class="py-2 px-4 text-left">姓名</th>
+                                <th class="py-2 px-4 text-left">性別</th>
+                                <th class="py-2 px-4 text-left">聯絡電話</th>
+                                <th class="py-2 px-4 text-left">歸屬小組</th>
+                                <th class="py-2 px-4 text-left">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="members-table-body">
+                            <!-- Data will be populated by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- View: 報表統計 -->
+        <div id="view-reports" class="view">
+          <h1 class="text-2xl font-bold mb-4">報表統計</h1>
+          <div class="bg-white p-4 rounded-lg shadow-md">
+            <h2 class="text-xl font-semibold mb-2">長期未聚會會友</h2>
+            <div class="flex space-x-4 mb-4">
+              <input type="date" id="report-start-date" class="border p-2 rounded-md">
+              <span>至</span>
+              <input type="date" id="report-end-date" class="border p-2 rounded-md">
+              <button id="generate-report-btn" class="bg-cyan-500 text-white px-4 py-2 rounded-md hover:bg-cyan-600">產生報表</button>
+            </div>
+            <div id="report-results"></div>
+          </div>
+        </div>
+        
+        <!-- View: 權限不足 -->
+        <div id="view-unauthorized" class="view text-center">
+            <h1 class="text-3xl font-bold text-red-500 mt-10">權限不足</h1>
+            <p class="text-gray-600 mt-4">您的帳號 (<span id="user-email-unauthorized"></span>) 未被授權使用本系統。</p>
+            <p class="text-gray-600">請聯繫教會管理員進行設定。</p>
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: 新增/編輯會友 -->
+  <div id="member-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden z-50">
+    <div class="relative top-20 mx-auto p-5 border w-full max-w-2xl shadow-lg rounded-md bg-white">
+      <div class="flex justify-between items-center mb-4">
+        <h3 id="modal-title" class="text-2xl font-bold">新增會友</h3>
+        <button id="close-modal-btn" class="text-black">&times;</button>
+      </div>
+      <form id="member-form">
+        <input type="hidden" id="member-id">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div><label class="block">姓名</label><input type="text" id="member-name" class="w-full border p-2 rounded" required></div>
+          <div><label class="block">性別</label><select id="member-gender" class="w-full border p-2 rounded"><option>男</option><option>女</option></select></div>
+          <div><label class="block">出生年月日</label><input type="date" id="member-dob" class="w-full border p-2 rounded"></div>
+          <div><label class="block">聯絡電話</label><input type="tel" id="member-phone" class="w-full border p-2 rounded"></div>
+          <div class="md:col-span-2"><label class="block">Email</label><input type="email" id="member-email" class="w-full border p-2 rounded"></div>
+          <div><label class="block">歸屬小組</label><input type="text" id="member-group" class="w-full border p-2 rounded"></div>
+          <div><label class="block">會友身份</label><select id="member-status" class="w-full border p-2 rounded"><option>慕道友</option><option>會友</option><option>同工</option></select></div>
+        </div>
+        <div class="mt-4 text-right">
+          <button type="submit" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">儲存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // --- 全域變數 ---
+    let currentUser = null;
+    let membersCache = [];
+    let eventsCache = [];
+
+    // --- 初始化 ---
+    document.addEventListener('DOMContentLoaded', function() {
+      // 顯示載入動畫
+      document.getElementById('loading-overlay').style.display = 'flex';
+      
+      // 從後端獲取使用者資訊，並根據結果初始化UI
+      google.script.run
+        .withSuccessHandler(initializeUI)
+        .withFailureHandler(showError)
+        .getUserInfo();
+    });
+
+    /**
+     * 初始化使用者介面
+     */
+    function initializeUI(user) {
+      currentUser = user;
+      document.getElementById('loading-overlay').style.display = 'none'; // 隱藏載入
+      document.getElementById('app-container').classList.remove('hidden'); // 顯示主應用
+
+      if (!user) {
+        // 未授權使用者
+        showView('unauthorized');
+        document.getElementById('user-email-unauthorized').textContent = '無法獲取Email';
+        return;
+      }
+      
+      document.getElementById('user-name-display').textContent = user.name;
+      
+      // 根據角色設定UI
+      setupPermissions(user);
+
+      // 綁定導航事件
+      bindNavEvents();
+
+      // 預設顯示點名頁面
+      document.getElementById('nav-attendance').click();
+    }
+    
+    /**
+     * 根據使用者角色顯示/隱藏功能
+     */
+    function setupPermissions(user) {
+        if(user.role !== '管理員' && user.role !== '牧者') {
+            document.getElementById('nav-reports').style.display = 'none';
+        }
+    }
+
+    // --- 導航與視圖管理 ---
+    
+    /**
+     * 綁定側邊欄導航點擊事件
+     */
+    function bindNavEvents() {
+        const navLinks = {
+            'nav-attendance': () => loadAttendanceView(),
+            'nav-members': () => loadMembersView(),
+            'nav-reports': () => loadReportsView(),
+        };
+
+        for (const [id, loader] of Object.entries(navLinks)) {
+            const link = document.getElementById(id);
+            if (link) {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    
+                    // 更新 active 樣式
+                    document.querySelectorAll('#sidebar a').forEach(a => a.classList.remove('active-link'));
+                    link.classList.add('active-link');
+
+                    loader();
+                });
+            }
+        }
+    }
+    
+    /**
+     * 顯示指定的視圖
+     * @param {string} viewId - 'attendance', 'members', 'reports', 'unauthorized'
+     */
+    function showView(viewId) {
+      document.querySelectorAll('.view').forEach(view => {
+        view.classList.remove('active-view');
+      });
+      document.getElementById(`view-${viewId}`).classList.add('active-view');
+    }
+
+    // --- 點名功能 ---
+    
+    /**
+     * 載入點名視圖所需資料
+     */
+    function loadAttendanceView() {
+      showView('attendance');
+      showLoading();
+      google.script.run
+        .withSuccessHandler(populateEventsDropdown)
+        .withFailureHandler(showError)
+        .getEvents();
+        
+      // 設定日期為今天
+      document.getElementById('attendance-date').valueAsDate = new Date();
+    }
+    
+    function populateEventsDropdown(events) {
+      eventsCache = events;
+      const select = document.getElementById('event-select');
+      select.innerHTML = '<option value="">請選擇聚會</option>';
+      events.forEach(event => {
+        const option = document.createElement('option');
+        option.value = event['聚會ID'];
+        option.textContent = event['聚會名稱'];
+        select.appendChild(option);
+      });
+      hideLoading();
+    }
+    
+    document.getElementById('load-attendance-btn').addEventListener('click', () => {
+        const eventId = document.getElementById('event-select').value;
+        if(!eventId) {
+            alert('請先選擇一個聚會！');
+            return;
+        }
+        showLoading();
+        google.script.run
+            .withSuccessHandler(renderAttendanceList)
+            .withFailureHandler(showError)
+            .getMembers(currentUser);
+    });
+
+    function renderAttendanceList(members) {
+      const listDiv = document.getElementById('attendance-list');
+      listDiv.innerHTML = '';
+      if(members.length === 0) {
+          listDiv.innerHTML = '<p class="text-gray-500">沒有可點名的會友。</p>';
+          hideLoading();
+          return;
+      }
+
+      const table = document.createElement('table');
+      table.className = 'w-full';
+      table.innerHTML = `
+        <thead class="bg-gray-100">
+            <tr>
+                <th class="p-2 text-left">姓名</th>
+                <th class="p-2 text-left">小組</th>
+                <th class="p-2 text-center">出席</th>
+            </tr>
+        </thead>
+        <tbody></tbody>`;
+
+      const tbody = table.querySelector('tbody');
+      members.forEach(member => {
+        const row = document.createElement('tr');
+        row.className = 'border-b';
+        row.innerHTML = `
+          <td class="p-2">${member['姓名']}</td>
+          <td class="p-2">${member['歸屬小組']}</td>
+          <td class="p-2 text-center">
+            <input type="checkbox" class="h-6 w-6" data-member-id="${member['會友ID']}">
+          </td>
+        `;
+        tbody.appendChild(row);
+      });
+      
+      listDiv.appendChild(table);
+      document.getElementById('save-attendance-btn').classList.remove('hidden');
+      hideLoading();
+    }
+    
+    document.getElementById('save-attendance-btn').addEventListener('click', () => {
+        showLoading();
+        const date = document.getElementById('attendance-date').value;
+        const eventId = document.getElementById('event-select').value;
+        const checkboxes = document.querySelectorAll('#attendance-list input[type="checkbox"]');
+        
+        const statuses = {};
+        checkboxes.forEach(cb => {
+            const memberId = cb.dataset.memberId;
+            statuses[memberId] = cb.checked ? '出席' : '缺席';
+        });
+
+        const attendanceData = { date, eventId, statuses };
+        google.script.run
+            .withSuccessHandler(result => {
+                hideLoading();
+                alert(result.message);
+                if(result.success) {
+                    document.getElementById('attendance-list').innerHTML = '';
+                    document.getElementById('save-attendance-btn').classList.add('hidden');
+                }
+            })
+            .withFailureHandler(showError)
+            .saveAttendance(attendanceData);
+    });
+
+    // --- 會友管理功能 ---
+    
+    function loadMembersView() {
+        showView('members');
+        showLoading();
+        google.script.run
+            .withSuccessHandler(renderMembersTable)
+            .withFailureHandler(showError)
+            .getMembers(currentUser);
+    }
+
+    function renderMembersTable(members) {
+        membersCache = members;
+        const tbody = document.getElementById('members-table-body');
+        tbody.innerHTML = '';
+        members.forEach(member => {
+            const row = document.createElement('tr');
+            row.className = 'border-b hover:bg-gray-50';
+            row.innerHTML = `
+                <td class="py-2 px-4">${member['姓名']}</td>
+                <td class="py-2 px-4">${member['性別']}</td>
+                <td class="py-2 px-4">${member['聯絡電話']}</td>
+                <td class="py-2 px-4">${member['歸屬小組']}</td>
+                <td class="py-2 px-4">
+                    <button class="text-blue-500 hover:text-blue-700" onclick="editMember('${member['會友ID']}')"><i class="fas fa-edit"></i></button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+        hideLoading();
+    }
+
+    document.getElementById('member-search').addEventListener('input', (e) => {
+        const searchTerm = e.target.value.toLowerCase();
+        const filteredMembers = membersCache.filter(m => 
+            m['姓名'].toLowerCase().includes(searchTerm) || 
+            (m['歸屬小組'] && m['歸屬小組'].toLowerCase().includes(searchTerm))
+        );
+        renderMembersTable(filteredMembers);
+    });
+
+    // Modal control
+    const memberModal = document.getElementById('member-modal');
+    document.getElementById('add-member-btn').addEventListener('click', () => {
+        document.getElementById('member-form').reset();
+        document.getElementById('member-id').value = '';
+        document.getElementById('modal-title').textContent = '新增會友';
+        memberModal.classList.remove('hidden');
+    });
+
+    document.getElementById('close-modal-btn').addEventListener('click', () => {
+        memberModal.classList.add('hidden');
+    });
+
+    function editMember(memberId) {
+        const member = membersCache.find(m => m['會友ID'] == memberId);
+        if(!member) return;
+
+        document.getElementById('modal-title').textContent = '編輯會友資料';
+        document.getElementById('member-id').value = member['會友ID'];
+        document.getElementById('member-name').value = member['姓名'];
+        document.getElementById('member-gender').value = member['性別'];
+        document.getElementById('member-dob').value = member['出生年月日'] ? member['出生年月日'] : '';
+        document.getElementById('member-phone').value = member['聯絡電話'];
+        document.getElementById('member-email').value = member['Email'];
+        document.getElementById('member-group').value = member['歸屬小組'];
+        document.getElementById('member-status').value = member['會友身份'];
+        
+        memberModal.classList.remove('hidden');
+    }
+
+    document.getElementById('member-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        showLoading();
+        const memberData = {
+            '會友ID': document.getElementById('member-id').value,
+            '姓名': document.getElementById('member-name').value,
+            '性別': document.getElementById('member-gender').value,
+            '出生年月日': document.getElementById('member-dob').value,
+            '聯絡電話': document.getElementById('member-phone').value,
+            'Email': document.getElementById('member-email').value,
+            '歸屬小組': document.getElementById('member-group').value,
+            '會友身份': document.getElementById('member-status').value,
+        };
+
+        google.script.run
+            .withSuccessHandler(result => {
+                hideLoading();
+                alert(result.message);
+                if(result.success) {
+                    memberModal.classList.add('hidden');
+                    loadMembersView();
+                }
+            })
+            .withFailureHandler(showError)
+            .saveMember(memberData);
+    });
+
+    // --- 報表功能 ---
+    function loadReportsView() {
+        showView('reports');
+        // Set default dates
+        const today = new Date();
+        const oneMonthAgo = new Date();
+        oneMonthAgo.setMonth(today.getMonth() - 1);
+        document.getElementById('report-end-date').valueAsDate = today;
+        document.getElementById('report-start-date').valueAsDate = oneMonthAgo;
+    }
+
+    document.getElementById('generate-report-btn').addEventListener('click', () => {
+        showLoading();
+        const params = {
+            startDate: document.getElementById('report-start-date').value,
+            endDate: document.getElementById('report-end-date').value
+        };
+        google.script.run
+            .withSuccessHandler(renderNoShowReport)
+            .withFailureHandler(showError)
+            .getNoShowReport(params);
+    });
+
+    function renderNoShowReport(data) {
+        const resultsDiv = document.getElementById('report-results');
+        if(data.length === 0){
+            resultsDiv.innerHTML = '<p class="text-gray-600 mt-4">在此期間內，所有會友皆有出席記錄。</p>';
+            hideLoading();
+            return;
+        }
+
+        let html = `<h3 class="font-bold mt-4">共找到 ${data.length} 位</h3>`;
+        html += '<table class="min-w-full bg-white mt-2"><thead class="bg-gray-200"><tr><th class="py-2 px-4 text-left">姓名</th><th class="py-2 px-4 text-left">電話</th><th class="py-2 px-4 text-left">小組</th></tr></thead><tbody>';
+        data.forEach(member => {
+            html += `<tr class="border-b">
+                        <td class="py-2 px-4">${member.name}</td>
+                        <td class="py-2 px-4">${member.phone}</td>
+                        <td class="py-2 px-4">${member.group}</td>
+                     </tr>`;
+        });
+        html += '</tbody></table>';
+        resultsDiv.innerHTML = html;
+        hideLoading();
+    }
+
+
+    // --- 通用輔助函式 ---
+    function showLoading() {
+      document.getElementById('loading-overlay').style.display = 'flex';
+    }
+
+    function hideLoading() {
+      document.getElementById('loading-overlay').style.display = 'none';
+    }
+
+    function showError(error) {
+      hideLoading();
+      alert('發生錯誤：' + error.message);
+      console.error(error);
+    }
+
+  </script>
+</body>
+</html>
