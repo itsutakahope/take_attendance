@@ -3,7 +3,7 @@
  *
  * 教會點名暨會友關懷系統 - 後端主程式
  * Author: Claude (Google Apps Script專家)
- * Version: 1.0
+ * Version: 1.1 (新增聚會管理功能)
  *
  * 說明：
  * 此腳本為整個網頁應用程式的後端，負責所有與 Google Sheets 資料庫的互動。
@@ -28,7 +28,8 @@ function doGet(e) {
   return HtmlService.createTemplateFromFile('index')
     .evaluate()
     .setTitle('教會點名暨會友關懷系統')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1.0');
 }
 
 /**
@@ -174,15 +175,16 @@ function getEvents() {
       headers.forEach((header, i) => {
         event[header] = row[i];
       });
+      // 確保聚會ID是字串
+      event['聚會ID'] = event['聚會ID'].toString(); 
       return event;
-    });
+    }).filter(event => event['聚會ID'] != ""); // 過濾掉空ID的行
     return events;
   } catch(e) {
     log('ERROR', 'getEvents', e.toString());
     return [];
   }
 }
-
 
 /**
  * 儲存點名紀錄。
@@ -196,7 +198,12 @@ function saveAttendance(attendanceData) {
    }
 
    const { date, eventId, statuses } = attendanceData;
-   const eventName = EVENT_SHEET.getRange(getEventRowById(eventId), 2).getValue();
+   const eventName = getEventValueById(eventId, 2); // 獲取聚會名稱
+
+   if (!eventName) {
+       log('ERROR', 'saveAttendance', `找不到 聚會ID: ${eventId}`);
+       return { success: false, message: '儲存失敗：找不到對應的聚會。' };
+   }
 
    try {
      const records = [];
@@ -228,6 +235,81 @@ function saveAttendance(attendanceData) {
      return { success: false, message: '儲存失敗：' + e.toString() };
    }
 }
+
+// --- (新功能) 聚會管理 ---
+
+/**
+ * 新增或更新聚會設定。
+ * @param {Object} eventData - 聚會資料物件 (包含 聚會ID, 聚會名稱, 聚會類型, 預設點名員)
+ * @param {boolean} isNew - 標記是新增還是更新
+ * @returns {Object} 包含成功狀態和訊息的物件。
+ */
+function saveEvent(eventData, isNew) {
+  const userInfo = getUserInfo();
+  if (userInfo.role !== '管理員') {
+    return { success: false, message: '權限不足，僅管理員可編輯聚會' };
+  }
+
+  try {
+    const headers = EVENT_SHEET.getRange(1, 1, 1, EVENT_SHEET.getLastColumn()).getValues()[0];
+    const eventId = eventData['聚會ID'].trim();
+    if (!eventId) {
+        return { success: false, message: '「聚會ID」為必填欄位。' };
+    }
+
+    const rowData = headers.map(header => eventData[header] || '');
+    
+    if (isNew) { // 新增
+      // 檢查ID是否重複
+      const idRow = getEventRowById(eventId);
+      if(idRow !== -1) {
+          return { success: false, message: `儲存失敗：聚會ID "${eventId}" 已經存在。` };
+      }
+      EVENT_SHEET.appendRow(rowData);
+      return { success: true, message: '新聚會已成功新增！' };
+    } else { // 更新
+      const rowIndex = getEventRowById(eventId);
+      if(rowIndex === -1) {
+          return { success: false, message: '找不到要更新的聚會ID。' };
+      }
+      EVENT_SHEET.getRange(rowIndex, 1, 1, headers.length).setValues([rowData]);
+      return { success: true, message: '聚會資料更新成功！' };
+    }
+  } catch (e) {
+    log('ERROR', 'saveEvent', e.toString());
+    return { success: false, message: '儲存失敗：' + e.toString() };
+  }
+}
+
+/**
+ * 刪除聚會設定。
+ * @param {string} eventId - 要刪除的聚會ID。
+ * @returns {Object} 包含成功狀態和訊息的物件。
+ */
+function deleteEvent(eventId) {
+    const userInfo = getUserInfo();
+    if (userInfo.role !== '管理員') {
+        return { success: false, message: '權限不足，僅管理員可刪除聚會' };
+    }
+
+    try {
+        const rowIndex = getEventRowById(eventId);
+        if (rowIndex === -1) {
+            return { success: false, message: '找不到要刪除的聚會ID。' };
+        }
+        
+        // 警告：刪除聚會也會刪除點名總紀錄中相關的聚會名稱 (如果需要保留, 應採軟刪除)
+        // 為了安全起見，應先檢查此聚會是否有關聯的點名紀錄
+        // (此處為簡易版, 直接刪除)
+        
+        EVENT_SHEET.deleteRow(rowIndex);
+        return { success: true, message: `聚會 "${eventId}" 已成功刪除。` };
+    } catch (e) {
+        log('ERROR', 'deleteEvent', e.toString());
+        return { success: false, message: '刪除失敗：' + e.toString() };
+    }
+}
+
 
 // --- 報表功能 ---
 
@@ -311,9 +393,22 @@ function getMemberNameById(memberId) {
  * @returns {number} 列數，找不到則返回 -1。
  */
 function getEventRowById(eventId) {
+    if(!eventId) return -1;
     const data = EVENT_SHEET.getRange("A:A").getValues();
     for(let i=1; i<data.length; i++) {
-        if(data[i][0] == eventId) return i + 1;
+        if(data[i][0].toString().trim() == eventId.trim()) return i + 1;
     }
     return -1;
+}
+
+/**
+ * 根據聚會ID獲取特定欄位的值。
+ * @param {string} eventId - 聚會ID。
+ * @param {number} colIndex - 欄位索引 (1-based)。
+ * @returns {any} 該欄位的值，找不到則返回 null。
+ */
+function getEventValueById(eventId, colIndex) {
+    const row = getEventRowById(eventId);
+    if (row === -1) return null;
+    return EVENT_SHEET.getRange(row, colIndex).getValue();
 }

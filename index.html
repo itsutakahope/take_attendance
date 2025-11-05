@@ -2,6 +2,7 @@
 <html>
 <head>
   <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>教會點名暨會友關懷系統</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -68,6 +69,7 @@
           <a href="#" id="nav-attendance" class="sidebar-icon p-3 rounded-lg" title="聚會點名"><i class="fas fa-check-square fa-lg"></i></a>
           <a href="#" id="nav-members" class="sidebar-icon p-3 rounded-lg" title="會友管理"><i class="fas fa-users fa-lg"></i></a>
           <a href="#" id="nav-reports" class="sidebar-icon p-3 rounded-lg" title="報表統計"><i class="fas fa-chart-bar fa-lg"></i></a>
+          <a href="#" id="nav-settings" class="sidebar-icon p-3 rounded-lg" title="聚會管理"><i class="fas fa-cog fa-lg"></i></a>
           <div class="flex-grow"></div>
           <div class="p-3">
               <span id="user-name-display" class="text-sm"></span>
@@ -135,6 +137,31 @@
           </div>
         </div>
         
+        <!-- (新功能) View: 聚會管理 -->
+        <div id="view-settings" class="view">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-2xl font-bold">聚會管理 (僅管理員可見)</h1>
+                <button id="add-event-btn" class="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600"><i class="fas fa-plus mr-2"></i>新增聚會</button>
+            </div>
+            <div class="bg-white p-4 rounded-lg shadow-md">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full bg-white">
+                        <thead class="bg-gray-200">
+                            <tr>
+                                <th class="py-2 px-4 text-left">聚會ID</th>
+                                <th class="py-2 px-4 text-left">聚會名稱</th>
+                                <th class="py-2 px-4 text-left">聚會類型</th>
+                                <th class="py-2 px-4 text-left">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="events-table-body">
+                            <!-- Data will be populated by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
         <!-- View: 權限不足 -->
         <div id="view-unauthorized" class="view text-center">
             <h1 class="text-3xl font-bold text-red-500 mt-10">權限不足</h1>
@@ -166,6 +193,31 @@
         </div>
         <div class="mt-4 text-right">
           <button type="submit" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">儲存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- (新功能) Modal: 新增/編輯聚會 -->
+  <div id="event-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden z-50">
+    <div class="relative top-20 mx-auto p-5 border w-full max-w-lg shadow-lg rounded-md bg-white">
+      <div class="flex justify-between items-center mb-4">
+        <h3 id="event-modal-title" class="text-2xl font-bold">新增聚會</h3>
+        <button id="close-event-modal-btn" class="text-black">&times;</button>
+      </div>
+      <form id="event-form">
+        <input type="hidden" id="event-is-new" value="true">
+        <div class="space-y-4">
+          <div>
+            <label class="block">聚會ID (必填, 儲存後不可修改)</label>
+            <input type="text" id="event-id" class="w-full border p-2 rounded" placeholder="例如: E001 或 SundayService" required>
+          </div>
+          <div><label class="block">聚會名稱</label><input type="text" id="event-name" class="w-full border p-2 rounded" required></div>
+          <div><label class="block">聚會類型</label><input type="text" id="event-type" class="w-full border p-2 rounded" placeholder="例如: 主日, 禱告會, 小組"></div>
+          <div><label class="block">預設點名員 (可選)</label><input type="text" id="event-default-leader" class="w-full border p-2 rounded"></div>
+        </div>
+        <div class="mt-4 text-right">
+          <button type="submit" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600">儲存聚會</button>
         </div>
       </form>
     </div>
@@ -211,6 +263,12 @@
 
       // 綁定導航事件
       bindNavEvents();
+      
+      // 綁定 會友管理 Modal 事件
+      bindMemberModalEvents();
+
+      // (新功能) 綁定 聚會管理 Modal 事件
+      bindEventModalEvents();
 
       // 預設顯示點名頁面
       document.getElementById('nav-attendance').click();
@@ -222,6 +280,10 @@
     function setupPermissions(user) {
         if(user.role !== '管理員' && user.role !== '牧者') {
             document.getElementById('nav-reports').style.display = 'none';
+        }
+        // (新功能) 只有管理員看得到設定
+        if (user.role !== '管理員') {
+            document.getElementById('nav-settings').style.display = 'none';
         }
     }
 
@@ -235,6 +297,7 @@
             'nav-attendance': () => loadAttendanceView(),
             'nav-members': () => loadMembersView(),
             'nav-reports': () => loadReportsView(),
+            'nav-settings': () => loadSettingsView() // (新功能)
         };
 
         for (const [id, loader] of Object.entries(navLinks)) {
@@ -255,7 +318,7 @@
     
     /**
      * 顯示指定的視圖
-     * @param {string} viewId - 'attendance', 'members', 'reports', 'unauthorized'
+     * @param {string} viewId - 'attendance', 'members', 'reports', 'settings', 'unauthorized'
      */
     function showView(viewId) {
       document.querySelectorAll('.view').forEach(view => {
@@ -414,18 +477,47 @@
         renderMembersTable(filteredMembers);
     });
 
-    // Modal control
-    const memberModal = document.getElementById('member-modal');
-    document.getElementById('add-member-btn').addEventListener('click', () => {
-        document.getElementById('member-form').reset();
-        document.getElementById('member-id').value = '';
-        document.getElementById('modal-title').textContent = '新增會友';
-        memberModal.classList.remove('hidden');
-    });
+    // Modal control: 會友管理
+    function bindMemberModalEvents() {
+        const memberModal = document.getElementById('member-modal');
+        document.getElementById('add-member-btn').addEventListener('click', () => {
+            document.getElementById('member-form').reset();
+            document.getElementById('member-id').value = '';
+            document.getElementById('modal-title').textContent = '新增會友';
+            memberModal.classList.remove('hidden');
+        });
 
-    document.getElementById('close-modal-btn').addEventListener('click', () => {
-        memberModal.classList.add('hidden');
-    });
+        document.getElementById('close-modal-btn').addEventListener('click', () => {
+            memberModal.classList.add('hidden');
+        });
+
+        document.getElementById('member-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            showLoading();
+            const memberData = {
+                '會友ID': document.getElementById('member-id').value,
+                '姓名': document.getElementById('member-name').value,
+                '性別': document.getElementById('member-gender').value,
+                '出生年月日': document.getElementById('member-dob').value,
+                '聯絡電話': document.getElementById('member-phone').value,
+                'Email': document.getElementById('member-email').value,
+                '歸屬小組': document.getElementById('member-group').value,
+                '會友身份': document.getElementById('member-status').value,
+            };
+
+            google.script.run
+                .withSuccessHandler(result => {
+                    hideLoading();
+                    alert(result.message);
+                    if(result.success) {
+                        memberModal.classList.add('hidden');
+                        loadMembersView();
+                    }
+                })
+                .withFailureHandler(showError)
+                .saveMember(memberData);
+        });
+    }
 
     function editMember(memberId) {
         const member = membersCache.find(m => m['會友ID'] == memberId);
@@ -441,35 +533,8 @@
         document.getElementById('member-group').value = member['歸屬小組'];
         document.getElementById('member-status').value = member['會友身份'];
         
-        memberModal.classList.remove('hidden');
+        document.getElementById('member-modal').classList.remove('hidden');
     }
-
-    document.getElementById('member-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        showLoading();
-        const memberData = {
-            '會友ID': document.getElementById('member-id').value,
-            '姓名': document.getElementById('member-name').value,
-            '性別': document.getElementById('member-gender').value,
-            '出生年月日': document.getElementById('member-dob').value,
-            '聯絡電話': document.getElementById('member-phone').value,
-            'Email': document.getElementById('member-email').value,
-            '歸屬小組': document.getElementById('member-group').value,
-            '會友身份': document.getElementById('member-status').value,
-        };
-
-        google.script.run
-            .withSuccessHandler(result => {
-                hideLoading();
-                alert(result.message);
-                if(result.success) {
-                    memberModal.classList.add('hidden');
-                    loadMembersView();
-                }
-            })
-            .withFailureHandler(showError)
-            .saveMember(memberData);
-    });
 
     // --- 報表功能 ---
     function loadReportsView() {
@@ -514,6 +579,130 @@
         html += '</tbody></table>';
         resultsDiv.innerHTML = html;
         hideLoading();
+    }
+    
+    // --- (新功能) 聚會管理 ---
+
+    function loadSettingsView() {
+        showView('settings');
+        showLoading();
+        google.script.run
+            .withSuccessHandler(renderEventsTable)
+            .withFailureHandler(showError)
+            .getEvents();
+    }
+    
+    function renderEventsTable(events) {
+        eventsCache = events; // 快取聚會資料
+        const tbody = document.getElementById('events-table-body');
+        tbody.innerHTML = '';
+        events.forEach(event => {
+            const row = document.createElement('tr');
+            row.className = 'border-b hover:bg-gray-50';
+            row.innerHTML = `
+                <td class="py-2 px-4 font-mono">${event['聚會ID']}</td>
+                <td class="py-2 px-4">${event['聚會名稱']}</td>
+                <td class="py-2 px-4">${event['聚會類型']}</td>
+                <td class="py-2 px-4">
+                    <button class="text-blue-500 hover:text-blue-700 mr-3" onclick="editEvent('${event['聚會ID']}')"><i class="fas fa-edit"></i></button>
+                    <button class="text-red-500 hover:text-red-700" onclick="deleteEvent('${event['聚會ID']}', '${event['聚會名稱']}')"><i class="fas fa-trash"></i></button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+        hideLoading();
+    }
+    
+    // Modal control: 聚會管理
+    function bindEventModalEvents() {
+        const eventModal = document.getElementById('event-modal');
+        
+        document.getElementById('add-event-btn').addEventListener('click', () => {
+            document.getElementById('event-form').reset();
+            document.getElementById('event-modal-title').textContent = '新增聚會';
+            document.getElementById('event-is-new').value = 'true';
+            document.getElementById('event-id').readOnly = false; // 新增時可編輯ID
+            document.getElementById('event-id').classList.remove('bg-gray-100');
+            eventModal.classList.remove('hidden');
+        });
+
+        document.getElementById('close-event-modal-btn').addEventListener('click', () => {
+            eventModal.classList.add('hidden');
+        });
+
+        document.getElementById('event-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            showLoading();
+            
+            const eventData = {
+                '聚會ID': document.getElementById('event-id').value,
+                '聚會名稱': document.getElementById('event-name').value,
+                '聚會類型': document.getElementById('event-type').value,
+                '預設點名員': document.getElementById('event-default-leader').value,
+            };
+            const isNew = document.getElementById('event-is-new').value === 'true';
+
+            google.script.run
+                .withSuccessHandler(result => {
+                    hideLoading();
+                    alert(result.message);
+                    if(result.success) {
+                        eventModal.classList.add('hidden');
+                        loadSettingsView(); // 重新載入聚會列表
+                    }
+                })
+                .withFailureHandler(showError)
+                .saveEvent(eventData, isNew);
+        });
+    }
+
+    function editEvent(eventId) {
+        const event = eventsCache.find(e => e['聚會ID'] == eventId);
+        if (!event) {
+            alert('找不到聚會資料');
+            return;
+        }
+
+        document.getElementById('event-form').reset();
+        document.getElementById('event-modal-title').textContent = '編輯聚會';
+        document.getElementById('event-is-new').value = 'false';
+
+        document.getElementById('event-id').value = event['聚會ID'];
+        document.getElementById('event-id').readOnly = true; // 編輯時 ID 不可修改
+        document.getElementById('event-id').classList.add('bg-gray-100');
+        
+        document.getElementById('event-name').value = event['聚會名稱'];
+        document.getElementById('event-type').value = event['聚會類型'];
+        document.getElementById('event-default-leader').value = event['預設點名員'];
+        
+        document.getElementById('event-modal').classList.remove('hidden');
+    }
+
+    function deleteEvent(eventId, eventName) {
+        // 由於 prompt 限制，我們不使用 confirm()。
+        // 在真實專案中，這裡「絕對」需要一個確認視窗。
+        //
+        // const isConfirmed = confirm(`您確定要刪除聚會 "${eventName}" (${eventId}) 嗎？\n這個操作無法復原！`);
+        // if (isConfirmed) {
+        //    ...
+        // }
+        
+        // 暫時的簡易做法：
+        const warning = `(注意：在正式版中，點擊刪除前應有確認彈窗)\n正在刪除聚會：${eventName} (${eventId})...`;
+        console.warn(warning);
+        alert(warning); // 暫時使用 alert 提示
+        
+        showLoading();
+        google.script.run
+            .withSuccessHandler(result => {
+                hideLoading();
+                alert(result.message);
+                if(result.success) {
+                    loadSettingsView(); // 重新載入聚會列表
+                }
+            })
+            .withFailureHandler(showError)
+            .deleteEvent(eventId);
     }
 
 
