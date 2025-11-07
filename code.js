@@ -3,11 +3,11 @@
  *
  * 教會點名暨會友關懷系統 - 後端主程式
  * Author: Claude (Google Apps Script專家)
- * Version: 2.0 (導入關懷系統架構升級)
+ * Version: 2.0.3 (Cleaned)
  *
  * 說明：
- * 此腳本為整個網頁應用程式的後端，負責所有與 Google Sheets 資料庫的互動。
- * v2.0 新增了「家庭關係」與「屬靈歷程」的關聯式資料模型。
+ * 移除了所有 v1.x 的重複/測試 getMembers 函式。
+ * 保留唯一的 getMembers 函式並套用 JSON.stringify 修復。
  */
 
 // --- 全域設定 ---
@@ -24,7 +24,6 @@ const LOG_SHEET = ss.getSheetByName('系統日誌');
 // [v2.0] 新增工作表
 const REL_SHEET = ss.getSheetByName('關係資料');
 const MILESTONE_SHEET = ss.getSheetByName('歷程記錄');
-
 
 /**
  * 啟動時檢查所有工作表是否存在
@@ -155,14 +154,13 @@ function getUserInfo() {
 // --- 會友資料管理 ---
 
 /**
- * [v1.x 最終修復版]
+ * [v2.0.3 Cleaned]
  * 獲取會友列表。
- * 移除了 v1.x 的權限過濾，v2.0 規格中未提及，暫時開放所有資料以便測試。
- * 警告：v1.x 的小組長權限過濾 (managedGroup) 已被移除。
+ * 這是此檔案中 *唯一* 的 getMembers 函式。
  */
 function getMembers() {
   Logger.log('========================================');
-  Logger.log('=== getMembers [v2.0] 開始 ===');
+  Logger.log('=== getMembers [v2.0.3 Cleaned] 開始 ===');
   Logger.log('時間: ' + new Date().toISOString());
   
   try {
@@ -170,7 +168,7 @@ function getMembers() {
     Logger.log('步驟 1: 檢查 MEMBER_SHEET');
     if (!MEMBER_SHEET) {
       Logger.log('❌ MEMBER_SHEET 不存在');
-      return [];
+      return JSON.stringify([]); // [v2.0.1] 失敗時回傳 JSON 字串
     }
     Logger.log('✅ MEMBER_SHEET 存在: ' + MEMBER_SHEET.getName());
     
@@ -181,7 +179,7 @@ function getMembers() {
     
     if (!data || data.length <= 1) {
       Logger.log('⚠️ 資料為空或只有標頭');
-      return [];
+      return JSON.stringify([]); // [v2.0.1] 失敗時回傳 JSON 字串
     }
     
     // 3. 處理標頭
@@ -207,7 +205,7 @@ function getMembers() {
     Logger.log('✅ 處理完成，共 ' + members.length + ' 筆');
     Logger.log('========================================');
     
-    // [v2.0.1 修復] 強制序列化為 JSON 字串，避免 G.A.S. 傳輸物件時發生問題
+    // [v2.0.1 修復] 強制序列化為 JSON 字串
     return JSON.stringify(members);
     
   } catch (error) {
@@ -215,7 +213,7 @@ function getMembers() {
     Logger.log('❌ 發生錯誤: ' + error.toString());
     Logger.log('錯誤堆疊: ' + error.stack);
     Logger.log('========================================');
-    return JSON.stringify([]); // 失敗時也回傳 JSON 字串
+    return JSON.stringify([]); // [v2.0.1] 失敗時回傳 JSON 字串
   }
 }
 
@@ -280,7 +278,9 @@ function getMemberDetails(memberId) {
     const memberMap = getMemberMap(); // 獲取 {ID: "姓名"} 對照表
     
     // 1. 獲取所有會友資料 (用於基本資料和下拉選單)
-    const allMembers = getMembers(); // 重新使用 getMembers 獲取完整資料
+    // [v2.0.3] 呼叫 getMembers() 會回傳 JSON 字串，需解析
+    const allMembersString = getMembers();
+    const allMembers = JSON.parse(allMembersString); 
     
     // 2. 篩選基本資料
     const basicInfo = allMembers.find(m => m['會友ID'] == memberId);
@@ -302,17 +302,19 @@ function getMemberDetails(memberId) {
     
     Logger.log(`[v2.0] getMemberDetails: ${memberId} 資料組合完畢`);
 
-    return {
+    // [v2.0.3] 此函式回傳給前端，同樣建議 JSON.stringify
+    return JSON.stringify({
       basicInfo: basicInfo,
       relations: relations,
       milestones: milestones,
       allMembersForDropdown: allMembersForDropdown
-    };
+    });
 
   } catch (e) {
     Logger.log(`❌ getMemberDetails 發生錯誤: ${e.toString()}`);
     log('ERROR', 'getMemberDetails', e.toString());
-    return { success: false, message: e.toString() };
+    // [v2.0.3] 失敗時也回傳 JSON
+    return JSON.stringify({ success: false, message: e.toString() });
   }
 }
 
@@ -528,19 +530,20 @@ function deleteMilestone(milestoneId) {
 
 /**
  * 獲取所有聚會設定。
- * @returns {Array} 聚會設定陣列。
+ * [v2.0.3] 同樣改為回傳 JSON 字串
+ * @returns {string} 聚會設定陣列的 JSON 字串。
  */
 function getEvents() {
   let events = [];
   try {
     if (!EVENT_SHEET) {
         log('ERROR', 'getEvents', '`聚會設定` 工作表不存在或無法存取。');
-        return []; 
+        return JSON.stringify([]); 
     }
     let data = EVENT_SHEET.getDataRange().getValues();
-    if (!data || data.length <= 1) return [];
+    if (!data || data.length <= 1) return JSON.stringify([]);
     const headers = data.shift();
-    if (!headers || headers.length === 0) return []; 
+    if (!headers || headers.length === 0) return JSON.stringify([]); 
 
     events = data.map(row => {
       let event = {};
@@ -549,10 +552,10 @@ function getEvents() {
       return event;
     }).filter(event => event['聚會ID'] && event['聚會ID'].trim() !== ""); 
     
-    return Array.isArray(events) ? events : [];
+    return JSON.stringify(events);
   } catch(e) {
     log('ERROR', 'getEvents', e.toString());
-    return []; 
+    return JSON.stringify([]); 
   }
 }
 
@@ -685,15 +688,16 @@ function getNoShowReport(params) {
   try {
     const { startDate, endDate } = params;
     const attendanceData = ATTENDANCE_SHEET.getDataRange().getValues();
-    const memberData = MEMBER_SHEET.getDataRange().getValues();
+    // [v2.0.3] 呼叫 getMembers() 會回傳 JSON 字串，需解析
+    const memberData = JSON.parse(getMembers()); 
     
     const attHeaders = attendanceData.shift();
-    const memHeaders = memberData.shift();
+    // [v2.0.3] memberData 已經是物件陣列，不需要 .shift() 標頭
+    const memHeaders = (memberData.length > 0) ? Object.keys(memberData[0]) : []; 
     
     // [v2.0] 找出欄位索引
     const attDateIndex = attHeaders.indexOf('聚會日期');
     const attMemberIdIndex = attHeaders.indexOf('會友ID');
-    const memMemberIdIndex = memHeaders.indexOf('會友ID');
     
     const attendedMembers = new Set();
     attendanceData.forEach(row => {
@@ -703,16 +707,11 @@ function getNoShowReport(params) {
       }
     });
     
-    const noShowMembers = memberData.filter(row => {
-      const memberId = row[memMemberIdIndex];
+    const noShowMembers = memberData.filter(rowObj => {
+      const memberId = rowObj['會友ID'];
       return memberId && !attendedMembers.has(memberId);
-    }).map(row => {
-      let member = {};
-      memHeaders.forEach((header, i) => {
-        member[header] = row[i] || '';
-      });
-      return member;
     });
+    // [v2.0.3] 不需再 map，已經是物件
     
     log('INFO', 'getNoShowReport', `產生報表：${startDate} ~ ${endDate}，共 ${noShowMembers.length} 位未聚會會友`);
     return noShowMembers;
@@ -779,7 +778,7 @@ function getEventRowById(eventId) {
  * @returns {any} 該欄位的值，找不到則返回 null。
  */
 function getEventValueById(eventId, colIndex) {
-    const row = getEventRowById(String(eventId)); // [v2.0.1 修復] 確保 ID 是字串 (string -> String)
+    const row = getEventRowById(String(eventId)); // [v2.0.1] 修正
     if (row === -1) return null;
     return EVENT_SHEET.getRange(row, colIndex).getValue();
 }

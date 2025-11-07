@@ -478,7 +478,7 @@
       document.getElementById(`view-${viewId}`).classList.add('active-view');
     }
 
-    // --- 點名功能 (v1.x) ---
+    // --- 點名功能 ---
     
     function loadAttendanceView() {
       showView('attendance');
@@ -486,12 +486,15 @@
       google.script.run
         .withSuccessHandler(populateEventsDropdown)
         .withFailureHandler(showError)
-        .getEvents();
+        .getEvents(); // [v2.0.3] 後端已改為回傳 JSON
       document.getElementById('attendance-date').valueAsDate = new Date();
     }
     
-    function populateEventsDropdown(events) {
+    function populateEventsDropdown(eventsString) {
+      // [v2.0.3] 穩健的解析
+      let events = parseJsonString(eventsString, 'populateEventsDropdown');
       eventsCache = events;
+      
       const select = document.getElementById('event-select');
       select.innerHTML = '<option value="">請選擇聚會</option>';
       events.forEach(event => {
@@ -513,13 +516,16 @@
         google.script.run
             .withSuccessHandler(renderAttendanceList)
             .withFailureHandler(showError)
-            .getMembers(); // [v2.0] 仍使用 getMembers 獲取點名單
+            .getMembers(); // [v2.0.3] 後端已改為回傳 JSON
     });
 
-    function renderAttendanceList(members) {
+    function renderAttendanceList(membersString) {
+      // [v2.0.3] 穩健的解析
+      const members = parseJsonString(membersString, 'renderAttendanceList');
+      
       const listDiv = document.getElementById('attendance-list');
       listDiv.innerHTML = '';
-      if(!Array.isArray(members) || members.length === 0) {
+      if(members.length === 0) {
           listDiv.innerHTML = '<p class="text-gray-500">沒有可點名的會友。</p>';
           hideLoading();
           return;
@@ -582,35 +588,30 @@
             .saveAttendance(attendanceData);
     });
 
-    // --- 會友管理功能 (v2.0 重構) ---
+    // --- 會友管理功能 (v2.0.3) ---
     
     function loadMembersView() {
         showView('members');
         showLoading();
         
-        console.log('🔍 [v2.0] 開始呼叫後端 getMembers...');
+        console.log('🔍 [v2.0.3] 開始呼叫後端 getMembers...');
         
         google.script.run
-            .withSuccessHandler(function(membersString) { // [v2.0.1] 接收 JSON 字串
-                console.log('✅ getMembers 回應成功');
+            .withSuccessHandler(function(dataReceived) {
+                console.log('✅ getMembers 回應成功。');
                 
-                let members;
-                try {
-                    // [v2.0.1] 解析 JSON 字串
-                    members = JSON.parse(membersString);
-                } catch (e) {
-                    console.error('❌ getMembers JSON 解析失敗:', e, membersString);
-                    alert('載入會友資料失敗：後端回傳資料解析錯誤。');
-                    members = [];
-                }
+                // [v2.0.3] 穩健的解析函式
+                const members = parseJsonString(dataReceived, 'loadMembersView');
 
-                if (!Array.isArray(members)) {
-                    console.error('❌ getMembers 解析後仍不是陣列!', typeof members);
-                    alert('載入會友資料失敗：後端回傳格式錯誤。');
-                    members = []; // 強制轉為空陣列
+                if (members === null) {
+                    // 解析函式已處理 null，但我們還是再確認一次
+                    alert('載入會友資料失敗：後端回傳 null (請檢查 Console)。');
+                    membersCache = [];
+                    renderMembersTable([]);
+                    return;
                 }
                 
-                membersCache = members; // [v2.0] 快取
+                membersCache = members;
                 renderMembersTable(members);
             })
             .withFailureHandler(function(error) {
@@ -622,10 +623,47 @@
     }
 
     /**
+     * [v2.0.3 輔助] 穩健地解析後端傳來的 JSON 字串
+     */
+    function parseJsonString(dataReceived, funcName = 'unknown') {
+        console.log(`[${funcName}] 1. 原始接收資料:`, dataReceived);
+        console.log(`[${funcName}] 2. 原始資料型別:`, typeof dataReceived);
+
+        // [v2.0.3] 關鍵：檢查 null
+        if (dataReceived === null) {
+            console.error(`[${funcName}] ❌ 錯誤：後端回傳 null。這表示後端函式執行失敗且未正確回傳空陣列字串。`);
+            return null; // 回傳 null
+        }
+
+        if (typeof dataReceived !== 'string') {
+            console.warn(`[${funcName}] ⚠️ 警告：收到的資料不是字串 (型別: ${typeof dataReceived})。這可能表示您「尚未部署」後端的 JSON.stringify 變更。`);
+            // 嘗試直接檢查它是否為陣列
+            if (Array.isArray(dataReceived)) {
+                console.log(`[${funcName}] ➡️ 雖然不是字串，但它已是陣列，直接使用。`);
+                return dataReceived;
+            }
+            console.error(`[${funcName}] ❌ 錯誤：收到的資料不是字串，也不是陣列。`);
+            return []; // 回傳空陣列
+        }
+
+        try {
+            const parsedData = JSON.parse(dataReceived);
+            console.log(`[${funcName}] 3. JSON 解析成功:`, parsedData);
+            if (!Array.isArray(parsedData)) {
+                 console.error(`[${funcName}] ❌ 錯誤：JSON 解析後不是陣列 (型別: ${typeof parsedData})`);
+                 return []; // 回傳空陣列
+            }
+            return parsedData; // 成功
+        } catch (e) {
+            console.error(`[${funcName}] ❌ 錯誤：JSON 解析失敗:`, e);
+            return []; // 回傳空陣列
+        }
+    }
+
+
+    /**
      * [v2.0]
      * 渲染會友列表表格
-     * - 姓名改為連結
-     * - 移除操作按鈕
      */
     function renderMembersTable(members) {
         const tbody = document.getElementById('members-table-body');
@@ -660,11 +698,10 @@
             (m['姓名'] && m['姓名'].toLowerCase().includes(searchTerm)) || 
             (m['歸屬小組'] && m['歸屬小組'].toLowerCase().includes(searchTerm))
         );
-        // [v2.0] 重新渲染表格，但不重新載入快取
         renderMembersTable(filteredMembers);
     });
 
-    // [v1.x] Modal control: 會友管理
+    // Modal control: 會友管理
     function bindMemberModalEvents() {
         const memberModal = document.getElementById('member-modal');
         document.getElementById('add-member-btn').addEventListener('click', () => {
@@ -701,10 +738,8 @@
                     if(result.success) {
                         memberModal.classList.add('hidden');
                         if (isEditingDetail) {
-                            // [v2.0] 如果是在詳情頁編輯，重新載入詳情
                             loadMemberDetailView(currentMemberId);
                         } else {
-                            // [v1.x] 如果是在列表頁新增，重新載入列表
                             loadMembersView();
                         }
                     }
@@ -714,7 +749,6 @@
         });
     }
 
-    // [v1.x] 編輯會友 (現在被 v2.0 詳情頁的按鈕觸發)
     function editMember(member) {
         if(!member) return;
 
@@ -885,17 +919,19 @@
         google.script.run
             .withSuccessHandler(renderMemberDetails)
             .withFailureHandler(showError)
-            .getMemberDetails(memberId);
+            .getMemberDetails(memberId); // [v2.0.3] 後端已改為回傳 JSON
     }
 
     /**
      * [v2.0] 渲染會友詳情頁的所有資料
      */
-    function renderMemberDetails(details) {
-        console.log('[v2.0] 收到 MemberDetails:', details);
+    function renderMemberDetails(detailsString) {
+        console.log('[v2.0.3] 收到 MemberDetails 字串:', detailsString);
         
-        if (details.success === false) {
-             showError({ message: "載入會友詳情失敗: " + details.message });
+        // [v2.0.3] 穩健的解析
+        const details = parseJsonString(detailsString, 'renderMemberDetails');
+        if (details === null || !details.basicInfo) { // 檢查 null 或失敗的物件
+             showError({ message: "載入會友詳情失敗: " + (details ? details.message : "後端回傳 null") });
              return;
         }
 
@@ -1043,32 +1079,30 @@
             .getEvents();
     }
     
-    function renderEventsTable(events) {
-        eventsCache = events || []; 
+    function renderEventsTable(eventsString) {
+        // [v2.0.3] 穩健的解析
+        const events = parseJsonString(eventsString, 'renderEventsTable');
+        eventsCache = events; 
+
         const tbody = document.getElementById('events-table-body');
         tbody.innerHTML = '';
         
-        if (Array.isArray(events)) {
-            events.forEach(event => {
-                const row = document.createElement('tr');
-                row.className = 'border-b hover:bg-gray-50';
-                row.innerHTML = `
-                    <td class="py-2 px-4 font-mono">${event['聚會ID']}</td>
-                    <td class="py-2 px-4">${event['聚會名稱']}</td>
-                    <td class="py-2 px-4">${event['聚會類型']}</td>
-                    <td class="py-2 px-4">
-                        <button class="text-blue-500 hover:text-blue-700 mr-3" onclick="editEvent('${event['聚會ID']}')"><i class="fas fa-edit"></i></button>
-                        <button class="text-red-500 hover:text-red-700" onclick="deleteEvent('${event['聚會ID']}', '${event['聚會名稱']}')"><i class="fas fa-trash"></i></button>
-                    </td>
-                `;
-                tbody.appendChild(row);
-            });
-             if (events.length === 0) {
-                 tbody.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-gray-500">沒有聚會資料。</td></tr>';
-            }
-        } else {
-             console.error("renderEventsTable 收到非陣列資料:", events);
-            tbody.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">無法載入聚會資料：後端傳回無效數據。</td></tr>';
+        events.forEach(event => {
+            const row = document.createElement('tr');
+            row.className = 'border-b hover:bg-gray-50';
+            row.innerHTML = `
+                <td class="py-2 px-4 font-mono">${event['聚會ID']}</td>
+                <td class="py-2 px-4">${event['聚會名稱']}</td>
+                <td class="py-2 px-4">${event['聚會類型']}</td>
+                <td class="py-2 px-4">
+                    <button class="text-blue-500 hover:text-blue-700 mr-3" onclick="editEvent('${event['聚會ID']}')"><i class="fas fa-edit"></i></button>
+                    <button class="text-red-500 hover:text-red-700" onclick="deleteEvent('${event['聚會ID']}', '${event['聚會名稱']}')"><i class="fas fa-trash"></i></button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+        if (events.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-gray-500">沒有聚會資料。</td></tr>';
         }
         hideLoading();
     }
