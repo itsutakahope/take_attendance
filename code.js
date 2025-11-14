@@ -3,11 +3,11 @@
  *
  * 教會點名暨會友關懷系統 - 後端主程式
  * Author: Claude (Google Apps Script專家)
- * Version: 2.0.3 (Cleaned)
+ * Version: 2.1.0
  *
- * 說明：
- * 移除了所有 v1.x 的重複/測試 getMembers 函式。
- * 保留唯一的 getMembers 函式並套用 JSON.stringify 修復。
+ * 更新記錄：
+ * - v2.1.0: 新增儀表板功能，包含實時出席統計、趨勢分析和圖表顯示
+ * - v2.0.3: 移除了所有 v1.x 的重複/測試 getMembers 函式，保留唯一的 getMembers 函式並套用 JSON.stringify 修復
  */
 
 // --- 全域設定 ---
@@ -53,10 +53,10 @@ function checkSheets() {
 function doGet(e) {
   const template = HtmlService.createTemplateFromFile('index');
   const output = template.evaluate()
-    .setTitle('教會點名暨會友關懷系統 v2.0')
+    .setTitle('教會點名暨會友關懷系統 v2.1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  
+
   return output;
 }
 
@@ -689,16 +689,16 @@ function getNoShowReport(params) {
     const { startDate, endDate } = params;
     const attendanceData = ATTENDANCE_SHEET.getDataRange().getValues();
     // [v2.0.3] 呼叫 getMembers() 會回傳 JSON 字串，需解析
-    const memberData = JSON.parse(getMembers()); 
-    
+    const memberData = JSON.parse(getMembers());
+
     const attHeaders = attendanceData.shift();
     // [v2.0.3] memberData 已經是物件陣列，不需要 .shift() 標頭
-    const memHeaders = (memberData.length > 0) ? Object.keys(memberData[0]) : []; 
-    
+    const memHeaders = (memberData.length > 0) ? Object.keys(memberData[0]) : [];
+
     // [v2.0] 找出欄位索引
     const attDateIndex = attHeaders.indexOf('聚會日期');
     const attMemberIdIndex = attHeaders.indexOf('會友ID');
-    
+
     const attendedMembers = new Set();
     attendanceData.forEach(row => {
       const date = row[attDateIndex];
@@ -706,18 +706,258 @@ function getNoShowReport(params) {
         attendedMembers.add(row[attMemberIdIndex]); // 會友ID
       }
     });
-    
+
     const noShowMembers = memberData.filter(rowObj => {
       const memberId = rowObj['會友ID'];
       return memberId && !attendedMembers.has(memberId);
     });
     // [v2.0.3] 不需再 map，已經是物件
-    
+
     log('INFO', 'getNoShowReport', `產生報表：${startDate} ~ ${endDate}，共 ${noShowMembers.length} 位未聚會會友`);
     return noShowMembers;
   } catch(e) {
     log('ERROR', 'getNoShowReport', e.toString());
     return [];
+  }
+}
+
+
+// --- v2.1 儀表板功能 ---
+
+/**
+ * [v2.1] 獲取儀表板統計數據
+ * @returns {string} JSON 字串，包含最新聚會統計和趨勢數據
+ */
+function getDashboardStats() {
+  try {
+    Logger.log('[v2.1] getDashboardStats: 開始獲取儀表板數據');
+
+    if (!ATTENDANCE_SHEET || !EVENT_SHEET) {
+      return JSON.stringify({ success: false, message: '工作表不存在' });
+    }
+
+    const attendanceData = ATTENDANCE_SHEET.getDataRange().getValues();
+    if (attendanceData.length <= 1) {
+      return JSON.stringify({ success: true, latestEvents: [], monthlyStats: [], quarterlyStats: [] });
+    }
+
+    const headers = attendanceData.shift();
+    const dateIndex = headers.indexOf('聚會日期');
+    const eventIdIndex = headers.indexOf('聚會ID');
+    const eventNameIndex = headers.indexOf('聚會名稱');
+    const memberIdIndex = headers.indexOf('會友ID');
+    const statusIndex = headers.indexOf('出席狀態');
+
+    // 按聚會分組統計
+    const eventMap = {};
+
+    attendanceData.forEach(row => {
+      const eventId = row[eventIdIndex];
+      const eventName = row[eventNameIndex];
+      const date = row[dateIndex];
+      const memberId = row[memberIdIndex];
+      const status = row[statusIndex];
+
+      if (!eventId || !date) return;
+
+      const dateStr = Utilities.formatDate(new Date(date), Session.getScriptTimeZone(), "yyyy-MM-dd");
+      const key = `${eventId}_${dateStr}`;
+
+      if (!eventMap[key]) {
+        eventMap[key] = {
+          eventId: eventId,
+          eventName: eventName,
+          date: dateStr,
+          dateObj: new Date(date),
+          attendees: new Set(),
+          totalCount: 0
+        };
+      }
+
+      if (status === '出席') {
+        eventMap[key].attendees.add(memberId);
+      }
+      eventMap[key].totalCount++;
+    });
+
+    // 轉換為陣列並排序
+    const eventsList = Object.values(eventMap).map(e => ({
+      eventId: e.eventId,
+      eventName: e.eventName,
+      date: e.date,
+      dateObj: e.dateObj,
+      attendanceCount: e.attendees.size,
+      totalCount: e.totalCount
+    })).sort((a, b) => b.dateObj - a.dateObj);
+
+    // 獲取每個聚會的最新記錄和前一次記錄
+    const latestEvents = [];
+    const eventLatestMap = {};
+
+    eventsList.forEach(event => {
+      if (!eventLatestMap[event.eventId]) {
+        eventLatestMap[event.eventId] = [];
+      }
+      eventLatestMap[event.eventId].push(event);
+    });
+
+    // 計算每個聚會的變化
+    for (const eventId in eventLatestMap) {
+      const records = eventLatestMap[eventId];
+      if (records.length === 0) continue;
+
+      const latest = records[0];
+      const previous = records.length > 1 ? records[1] : null;
+
+      let changePercent = 0;
+      let changeCount = 0;
+
+      if (previous && previous.attendanceCount > 0) {
+        changeCount = latest.attendanceCount - previous.attendanceCount;
+        changePercent = ((changeCount / previous.attendanceCount) * 100).toFixed(1);
+      }
+
+      latestEvents.push({
+        eventId: latest.eventId,
+        eventName: latest.eventName,
+        date: latest.date,
+        attendanceCount: latest.attendanceCount,
+        previousCount: previous ? previous.attendanceCount : 0,
+        previousDate: previous ? previous.date : null,
+        changePercent: parseFloat(changePercent),
+        changeCount: changeCount
+      });
+    }
+
+    // 計算每月統計
+    const monthlyMap = {};
+    eventsList.forEach(event => {
+      const monthKey = event.date.substring(0, 7); // YYYY-MM
+      if (!monthlyMap[monthKey]) {
+        monthlyMap[monthKey] = { month: monthKey, totalAttendance: 0, eventCount: 0 };
+      }
+      monthlyMap[monthKey].totalAttendance += event.attendanceCount;
+      monthlyMap[monthKey].eventCount++;
+    });
+
+    const monthlyStats = Object.values(monthlyMap)
+      .sort((a, b) => b.month.localeCompare(a.month))
+      .slice(0, 12)
+      .reverse();
+
+    // 計算每季統計
+    const quarterlyMap = {};
+    eventsList.forEach(event => {
+      const year = event.date.substring(0, 4);
+      const month = parseInt(event.date.substring(5, 7));
+      const quarter = Math.ceil(month / 3);
+      const quarterKey = `${year}-Q${quarter}`;
+
+      if (!quarterlyMap[quarterKey]) {
+        quarterlyMap[quarterKey] = { quarter: quarterKey, totalAttendance: 0, eventCount: 0 };
+      }
+      quarterlyMap[quarterKey].totalAttendance += event.attendanceCount;
+      quarterlyMap[quarterKey].eventCount++;
+    });
+
+    const quarterlyStats = Object.values(quarterlyMap)
+      .sort((a, b) => b.quarter.localeCompare(a.quarter))
+      .slice(0, 8)
+      .reverse();
+
+    Logger.log('[v2.1] getDashboardStats: 數據處理完成');
+
+    return JSON.stringify({
+      success: true,
+      latestEvents: latestEvents,
+      monthlyStats: monthlyStats,
+      quarterlyStats: quarterlyStats
+    });
+
+  } catch (e) {
+    Logger.log('❌ getDashboardStats 發生錯誤: ' + e.toString());
+    log('ERROR', 'getDashboardStats', e.toString());
+    return JSON.stringify({ success: false, message: e.toString() });
+  }
+}
+
+/**
+ * [v2.1] 獲取特定聚會的歷史出席趨勢
+ * @param {string} eventId - 聚會ID
+ * @param {number} limit - 限制返回的記錄數量（預設20）
+ * @returns {string} JSON 字串，包含該聚會的歷史出席數據
+ */
+function getEventAttendanceHistory(eventId, limit = 20) {
+  try {
+    Logger.log(`[v2.1] getEventAttendanceHistory: 獲取 ${eventId} 的歷史數據`);
+
+    if (!ATTENDANCE_SHEET) {
+      return JSON.stringify({ success: false, message: '點名總紀錄工作表不存在' });
+    }
+
+    const attendanceData = ATTENDANCE_SHEET.getDataRange().getValues();
+    if (attendanceData.length <= 1) {
+      return JSON.stringify({ success: true, history: [] });
+    }
+
+    const headers = attendanceData.shift();
+    const dateIndex = headers.indexOf('聚會日期');
+    const eventIdIndex = headers.indexOf('聚會ID');
+    const eventNameIndex = headers.indexOf('聚會名稱');
+    const memberIdIndex = headers.indexOf('會友ID');
+    const statusIndex = headers.indexOf('出席狀態');
+
+    // 篩選該聚會的記錄
+    const eventRecords = {};
+
+    attendanceData.forEach(row => {
+      if (row[eventIdIndex] != eventId) return;
+
+      const date = row[dateIndex];
+      if (!date) return;
+
+      const dateStr = Utilities.formatDate(new Date(date), Session.getScriptTimeZone(), "yyyy-MM-dd");
+
+      if (!eventRecords[dateStr]) {
+        eventRecords[dateStr] = {
+          date: dateStr,
+          dateObj: new Date(date),
+          eventName: row[eventNameIndex],
+          attendees: new Set(),
+          totalCount: 0
+        };
+      }
+
+      if (row[statusIndex] === '出席') {
+        eventRecords[dateStr].attendees.add(row[memberIdIndex]);
+      }
+      eventRecords[dateStr].totalCount++;
+    });
+
+    // 轉換為陣列並排序
+    const history = Object.values(eventRecords)
+      .map(record => ({
+        date: record.date,
+        eventName: record.eventName,
+        attendanceCount: record.attendees.size,
+        totalCount: record.totalCount
+      }))
+      .sort((a, b) => new Date(b.date) - new Date(a.date))
+      .slice(0, limit)
+      .reverse();
+
+    Logger.log(`[v2.1] getEventAttendanceHistory: 找到 ${history.length} 筆記錄`);
+
+    return JSON.stringify({
+      success: true,
+      eventId: eventId,
+      history: history
+    });
+
+  } catch (e) {
+    Logger.log('❌ getEventAttendanceHistory 發生錯誤: ' + e.toString());
+    log('ERROR', 'getEventAttendanceHistory', e.toString());
+    return JSON.stringify({ success: false, message: e.toString() });
   }
 }
 
