@@ -3,7 +3,7 @@
 <head>
   <base target="_top">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>教會點名暨會友關懷系統 v2.0</title>
+  <title>教會點名暨會友關懷系統 v2.0.4</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Font Awesome Icons -->
@@ -200,7 +200,22 @@
                                 <form id="relationship-form" class="space-y-4">
                                     <div>
                                         <label class="block text-sm font-medium">關係類型</label>
-                                        <input type="text" id="rel-type" class="w-full border p-2 rounded" placeholder="例如: 丈夫, 父親, 兒子..." required>
+                                        <select id="rel-type" class="w-full border p-2 rounded" required>
+                                            <option value="">請選擇...</option>
+                                            <option value="父親">父親</option>
+                                            <option value="母親">母親</option>
+                                            <option value="兒子">兒子</option>
+                                            <option value="女兒">女兒</option>
+                                            <option value="丈夫">丈夫</option>
+                                            <option value="妻子">妻子</option>
+                                            <option value="兄弟">兄弟</option>
+                                            <option value="姊妹">姊妹</option>
+                                            <option value="祖父">祖父</option>
+                                            <option value="祖母">祖母</option>
+                                            <option value="孫子">孫子</option>
+                                            <option value="孫女">孫女</option>
+                                            <option value="其他">其他</option>
+                                        </select>
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium">對象會友</label>
@@ -862,8 +877,34 @@
                 .saveMilestone(msData);
         });
 
-        // 刪除關係 (事件委派)
+        // [v2.0.4] 編輯/刪除關係 (事件委派)
         document.getElementById('relationship-list').addEventListener('click', (e) => {
+            // 處理編輯按鈕
+            const editBtn = e.target.closest('.edit-rel-btn');
+            if (editBtn) {
+                const relId = editBtn.dataset.id;
+                const relType = editBtn.dataset.type;
+                const relName = editBtn.dataset.name;
+
+                // 使用 prompt 讓使用者輸入新的關係類型（簡單方式）
+                const newType = prompt(`編輯與 "${relName}" 的關係類型：`, relType.replace(/^\(被\)/, ''));
+                if (newType && newType.trim() !== '' && newType !== relType) {
+                    showLoading();
+                    google.script.run
+                        .withSuccessHandler(result => {
+                            hideLoading();
+                            alert(result.message);
+                            if (result.success) {
+                                loadMemberDetailView(currentMemberId);
+                            }
+                        })
+                        .withFailureHandler(showError)
+                        .updateRelationship(relId, { type: newType.trim() });
+                }
+                return;
+            }
+
+            // 處理刪除按鈕
             const deleteBtn = e.target.closest('.delete-rel-btn');
             if (deleteBtn) {
                 const relId = deleteBtn.dataset.id;
@@ -884,8 +925,44 @@
             }
         });
 
-        // 刪除歷程 (事件委派)
+        // [v2.0.4] 編輯/刪除歷程 (事件委派)
         document.getElementById('milestone-list').addEventListener('click', (e) => {
+            // 處理編輯按鈕
+            const editBtn = e.target.closest('.edit-ms-btn');
+            if (editBtn) {
+                const msId = editBtn.dataset.id;
+                const msName = editBtn.dataset.name;
+                const msDate = editBtn.dataset.date;
+                const msNotes = editBtn.dataset.notes;
+
+                // 使用 prompt 讓使用者輸入新的資料（簡單方式）
+                const newName = prompt(`編輯歷程名稱：`, msName);
+                if (!newName || newName.trim() === '') return;
+
+                const newDate = prompt(`編輯完成日期 (yyyy-mm-dd)：`, msDate);
+                if (!newDate || newDate.trim() === '') return;
+
+                const newNotes = prompt(`編輯備註：`, msNotes);
+
+                showLoading();
+                google.script.run
+                    .withSuccessHandler(result => {
+                        hideLoading();
+                        alert(result.message);
+                        if (result.success) {
+                            loadMemberDetailView(currentMemberId);
+                        }
+                    })
+                    .withFailureHandler(showError)
+                    .updateMilestone(msId, {
+                        name: newName.trim(),
+                        date: newDate.trim(),
+                        notes: newNotes || ''
+                    });
+                return;
+            }
+
+            // 處理刪除按鈕
             const deleteBtn = e.target.closest('.delete-ms-btn');
             if (deleteBtn) {
                 const msId = deleteBtn.dataset.id;
@@ -993,9 +1070,18 @@
                     <span class="font-semibold">${rel['關係類型']}</span>：
                     <span class="text-blue-600">${rel.targetName}</span>
                 </div>
-                <button class="delete-rel-btn text-red-400 hover:text-red-600" data-id="${rel['關係ID']}" data-name="${rel.targetName}">
-                    <i class="fas fa-trash"></i>
-                </button>
+                <div class="space-x-2">
+                    <button class="edit-rel-btn text-blue-400 hover:text-blue-600"
+                            data-id="${rel['關係ID']}"
+                            data-type="${rel['關係類型']}"
+                            data-target="${rel['對象會友ID']}"
+                            data-name="${rel.targetName}">
+                        <i class="fas fa-edit"></i>
+                    </button>
+                    <button class="delete-rel-btn text-red-400 hover:text-red-600" data-id="${rel['關係ID']}" data-name="${rel.targetName}">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
             </div>
         `).join('');
     }
@@ -1017,9 +1103,18 @@
                     <span class="text-sm text-gray-500 block">${ms['完成日期']}</span>
                     ${ms['備註'] ? `<span class="text-sm text-gray-600 block">備註：${ms['備註']}</span>` : ''}
                 </div>
-                <button class="delete-ms-btn text-red-400 hover:text-red-600" data-id="${ms['歷程ID']}" data-name="${ms['歷程名稱']}">
-                    <i class="fas fa-trash"></i>
-                </button>
+                <div class="space-x-2">
+                    <button class="edit-ms-btn text-blue-400 hover:text-blue-600"
+                            data-id="${ms['歷程ID']}"
+                            data-name="${ms['歷程名稱']}"
+                            data-date="${ms['完成日期']}"
+                            data-notes="${ms['備註'] || ''}">
+                        <i class="fas fa-edit"></i>
+                    </button>
+                    <button class="delete-ms-btn text-red-400 hover:text-red-600" data-id="${ms['歷程ID']}" data-name="${ms['歷程名稱']}">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
             </div>
         `).join('');
     }

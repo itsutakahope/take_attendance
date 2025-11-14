@@ -3,11 +3,14 @@
  *
  * 教會點名暨會友關懷系統 - 後端主程式
  * Author: Claude (Google Apps Script專家)
- * Version: 2.0.3 (Cleaned)
+ * Version: 2.0.4 (Enhanced)
  *
  * 說明：
- * 移除了所有 v1.x 的重複/測試 getMembers 函式。
- * 保留唯一的 getMembers 函式並套用 JSON.stringify 修復。
+ * v2.0.4 更新：
+ * - 新增權限檢查至所有會友關係和歷程的 CRUD 操作
+ * - 新增重複關係檢查和自我關係驗證
+ * - 實作編輯關係功能 (updateRelationship)
+ * - 實作編輯歷程功能 (updateMilestone)
  */
 
 // --- 全域設定 ---
@@ -406,19 +409,48 @@ function getMilestones(memberId) {
  * @returns {Object} 包含成功狀態和訊息的物件。
  */
 function saveRelationship(relData) {
+  // [v2.0.4] 加入權限檢查
+  const userInfo = getUserInfo();
+  if (!userInfo || (userInfo.role !== '管理員' && userInfo.role !== '牧者' && userInfo.role !== '小組長')) {
+    return { success: false, message: '權限不足' };
+  }
+
   if (!REL_SHEET) {
     return { success: false, message: '`關係資料` 工作表不存在' };
   }
-  
+
   try {
     const { fromId, toId, type } = relData;
     if (!fromId || !toId || !type) {
       return { success: false, message: '資料不完整，無法新增關係' };
     }
-    
+
+    // [v2.0.4] 加入自我關係檢查
+    if (fromId === toId) {
+      return { success: false, message: '無法建立會友與自己的關係' };
+    }
+
+    // [v2.0.4] 加入重複關係檢查
+    const existingRelations = REL_SHEET.getDataRange().getValues();
+    if (existingRelations.length > 1) {
+      const headers = existingRelations[0];
+      const fromIdIndex = headers.indexOf('主體會友ID');
+      const toIdIndex = headers.indexOf('對象會友ID');
+      const typeIndex = headers.indexOf('關係類型');
+
+      for (let i = 1; i < existingRelations.length; i++) {
+        const row = existingRelations[i];
+        if (row[fromIdIndex] == fromId &&
+            row[toIdIndex] == toId &&
+            row[typeIndex] == type) {
+          return { success: false, message: '此關係已存在，無法重複新增' };
+        }
+      }
+    }
+
     const newId = 'REL' + new Date().getTime();
     const newDate = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
-    
+
     // 欄位順序需對應 '關係資料' 工作表
     REL_SHEET.appendRow([
       newId,
@@ -427,10 +459,10 @@ function saveRelationship(relData) {
       toId,
       newDate
     ]);
-    
+
     log('INFO', 'saveRelationship', `新增關係: ${fromId} -> ${type} -> ${toId}`);
     return { success: true, message: '家庭關係已新增' };
-    
+
   } catch (e) {
     log('ERROR', 'saveRelationship', e.toString());
     return { success: false, message: '儲存失敗：' + e.toString() };
@@ -443,10 +475,16 @@ function saveRelationship(relData) {
  * @returns {Object} 包含成功狀態和訊息的物件。
  */
 function deleteRelationship(relationshipId) {
+  // [v2.0.4] 加入權限檢查
+  const userInfo = getUserInfo();
+  if (!userInfo || (userInfo.role !== '管理員' && userInfo.role !== '牧者' && userInfo.role !== '小組長')) {
+    return { success: false, message: '權限不足' };
+  }
+
   if (!REL_SHEET) {
     return { success: false, message: '`關係資料` 工作表不存在' };
   }
-  
+
   try {
     const data = REL_SHEET.getRange("A:A").getValues();
     for (let i = 1; i < data.length; i++) {
@@ -464,23 +502,77 @@ function deleteRelationship(relationshipId) {
 }
 
 /**
+ * [v2.0.4] 更新一筆家庭關係
+ * @param {string} relationshipId - 關係ID
+ * @param {Object} relData - 新的關係資料 { type }
+ * @returns {Object} 包含成功狀態和訊息的物件。
+ */
+function updateRelationship(relationshipId, relData) {
+  // [v2.0.4] 加入權限檢查
+  const userInfo = getUserInfo();
+  if (!userInfo || (userInfo.role !== '管理員' && userInfo.role !== '牧者' && userInfo.role !== '小組長')) {
+    return { success: false, message: '權限不足' };
+  }
+
+  if (!REL_SHEET) {
+    return { success: false, message: '`關係資料` 工作表不存在' };
+  }
+
+  try {
+    const { type } = relData;
+    if (!type) {
+      return { success: false, message: '關係類型不可為空' };
+    }
+
+    const data = REL_SHEET.getDataRange().getValues();
+    const headers = data[0];
+    const typeIndex = headers.indexOf('關係類型');
+
+    if (typeIndex === -1) {
+      return { success: false, message: '工作表欄位結構錯誤' };
+    }
+
+    // 找到要更新的列
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] == relationshipId) {
+        // 更新關係類型
+        REL_SHEET.getRange(i + 1, typeIndex + 1).setValue(type);
+        log('INFO', 'updateRelationship', `更新關係: ${relationshipId} -> ${type}`);
+        return { success: true, message: '家庭關係已更新' };
+      }
+    }
+
+    return { success: false, message: '找不到要更新的關係ID' };
+  } catch (e) {
+    log('ERROR', 'updateRelationship', e.toString());
+    return { success: false, message: '更新失敗：' + e.toString() };
+  }
+}
+
+/**
  * [v2.0] 新增一筆屬靈歷程
  * @param {Object} milestoneData - 歷程資料 { memberId, name, date, notes }
  * @returns {Object} 包含成功狀態和訊息的物件。
  */
 function saveMilestone(milestoneData) {
+  // [v2.0.4] 加入權限檢查
+  const userInfo = getUserInfo();
+  if (!userInfo || (userInfo.role !== '管理員' && userInfo.role !== '牧者' && userInfo.role !== '小組長')) {
+    return { success: false, message: '權限不足' };
+  }
+
   if (!MILESTONE_SHEET) {
     return { success: false, message: '`歷程記錄` 工作表不存在' };
   }
-  
+
   try {
     const { memberId, name, date, notes } = milestoneData;
     if (!memberId || !name || !date) {
       return { success: false, message: '資料不完整，無法新增歷程' };
     }
-    
+
     const newId = 'MS' + new Date().getTime();
-    
+
     // 欄位順序需對應 '歷程記錄' 工作表
     MILESTONE_SHEET.appendRow([
       newId,
@@ -489,10 +581,10 @@ function saveMilestone(milestoneData) {
       date,
       notes || ''
     ]);
-    
+
     log('INFO', 'saveMilestone', `新增歷程: ${memberId} -> ${name}`);
     return { success: true, message: '屬靈歷程已新增' };
-    
+
   } catch (e) {
     log('ERROR', 'saveMilestone', e.toString());
     return { success: false, message: '儲存失敗：' + e.toString() };
@@ -505,10 +597,16 @@ function saveMilestone(milestoneData) {
  * @returns {Object} 包含成功狀態和訊息的物件。
  */
 function deleteMilestone(milestoneId) {
+  // [v2.0.4] 加入權限檢查
+  const userInfo = getUserInfo();
+  if (!userInfo || (userInfo.role !== '管理員' && userInfo.role !== '牧者' && userInfo.role !== '小組長')) {
+    return { success: false, message: '權限不足' };
+  }
+
   if (!MILESTONE_SHEET) {
     return { success: false, message: '`歷程記錄` 工作表不存在' };
   }
-  
+
   try {
     const data = MILESTONE_SHEET.getRange("A:A").getValues();
     for (let i = 1; i < data.length; i++) {
@@ -522,6 +620,60 @@ function deleteMilestone(milestoneId) {
   } catch (e) {
     log('ERROR', 'deleteMilestone', e.toString());
     return { success: false, message: '刪除失敗：' + e.toString() };
+  }
+}
+
+/**
+ * [v2.0.4] 更新一筆屬靈歷程
+ * @param {string} milestoneId - 歷程ID
+ * @param {Object} msData - 新的歷程資料 { name, date, notes }
+ * @returns {Object} 包含成功狀態和訊息的物件。
+ */
+function updateMilestone(milestoneId, msData) {
+  // [v2.0.4] 加入權限檢查
+  const userInfo = getUserInfo();
+  if (!userInfo || (userInfo.role !== '管理員' && userInfo.role !== '牧者' && userInfo.role !== '小組長')) {
+    return { success: false, message: '權限不足' };
+  }
+
+  if (!MILESTONE_SHEET) {
+    return { success: false, message: '`歷程記錄` 工作表不存在' };
+  }
+
+  try {
+    const { name, date, notes } = msData;
+    if (!name || !date) {
+      return { success: false, message: '歷程名稱和日期不可為空' };
+    }
+
+    const data = MILESTONE_SHEET.getDataRange().getValues();
+    const headers = data[0];
+    const nameIndex = headers.indexOf('歷程名稱');
+    const dateIndex = headers.indexOf('完成日期');
+    const notesIndex = headers.indexOf('備註');
+
+    if (nameIndex === -1 || dateIndex === -1) {
+      return { success: false, message: '工作表欄位結構錯誤' };
+    }
+
+    // 找到要更新的列
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] == milestoneId) {
+        // 更新歷程資料
+        MILESTONE_SHEET.getRange(i + 1, nameIndex + 1).setValue(name);
+        MILESTONE_SHEET.getRange(i + 1, dateIndex + 1).setValue(date);
+        if (notesIndex !== -1) {
+          MILESTONE_SHEET.getRange(i + 1, notesIndex + 1).setValue(notes || '');
+        }
+        log('INFO', 'updateMilestone', `更新歷程: ${milestoneId} -> ${name}`);
+        return { success: true, message: '屬靈歷程已更新' };
+      }
+    }
+
+    return { success: false, message: '找不到要更新的歷程ID' };
+  } catch (e) {
+    log('ERROR', 'updateMilestone', e.toString());
+    return { success: false, message: '更新失敗：' + e.toString() };
   }
 }
 
