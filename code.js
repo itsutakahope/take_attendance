@@ -51,12 +51,26 @@ function checkSheets() {
  * @returns {HtmlOutput} - 渲染後的 HTML 頁面。
  */
 function doGet(e) {
-  const template = HtmlService.createTemplateFromFile('index');
+  // 檢查是否為純點名模式
+  const mode = e && e.parameter && e.parameter.mode;
+
+  let template, title;
+
+  if (mode === 'attendance') {
+    // 純點名模式
+    template = HtmlService.createTemplateFromFile('attendance');
+    title = '教會點名系統 - 純點名模式';
+  } else {
+    // 一般完整系統
+    template = HtmlService.createTemplateFromFile('index');
+    title = '教會點名暨會友關懷系統 v2.0';
+  }
+
   const output = template.evaluate()
-    .setTitle('教會點名暨會友關懷系統 v2.0')
+    .setTitle(title)
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  
+
   return output;
 }
 

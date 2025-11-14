@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>教會點名系統 - 純點名模式</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+  <style>
+    /* 基本樣式與動畫 */
+    body {
+      font-family: 'Inter', sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+    }
+
+    /* 載入動畫 */
+    .loader {
+        border: 5px solid #f3f3f3;
+        border-radius: 50%;
+        border-top: 5px solid #3498db;
+        width: 50px;
+        height: 50px;
+        animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    #loading-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background-color: rgba(255, 255, 255, 0.9);
+        z-index: 9999;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+
+    /* 自定義大號複選框 */
+    .attendance-checkbox {
+      width: 2rem;
+      height: 2rem;
+      cursor: pointer;
+      accent-color: #10b981;
+    }
+
+    /* 會友列表行的懸停效果 */
+    .member-row:hover {
+      background-color: #f3f4f6;
+      transform: scale(1.01);
+      transition: all 0.2s ease;
+    }
+
+    /* 按鈕效果 */
+    .btn-primary {
+      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+      transition: all 0.3s ease;
+    }
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 20px rgba(59, 130, 246, 0.3);
+    }
+
+    .btn-success {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      transition: all 0.3s ease;
+    }
+    .btn-success:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 20px rgba(16, 185, 129, 0.3);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 載入覆蓋層 -->
+  <div id="loading-overlay">
+    <div class="loader"></div>
+  </div>
+
+  <div id="app-container" class="hidden min-h-screen p-4">
+    <!-- 頂部導航欄 -->
+    <div class="bg-white rounded-t-2xl shadow-lg p-4 mb-4">
+      <div class="flex justify-between items-center">
+        <div class="flex items-center space-x-3">
+          <i class="fas fa-church text-purple-600 text-3xl"></i>
+          <div>
+            <h1 class="text-2xl font-bold text-gray-800">教會點名系統</h1>
+            <p class="text-sm text-gray-500">純點名模式</p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-4">
+          <div class="text-right">
+            <p class="text-sm text-gray-500">點名者</p>
+            <p id="user-name-display" class="font-semibold text-gray-800"></p>
+          </div>
+          <a href="/" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg transition-colors">
+            <i class="fas fa-home mr-2"></i>返回完整系統
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- 主要內容區 -->
+    <div class="bg-white rounded-b-2xl shadow-lg p-6 max-w-6xl mx-auto">
+
+      <!-- 步驟 1: 選擇日期和聚會 -->
+      <div class="mb-6 p-6 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl">
+        <h2 class="text-xl font-bold mb-4 text-gray-800 flex items-center">
+          <span class="bg-blue-500 text-white rounded-full w-8 h-8 flex items-center justify-center mr-3">1</span>
+          選擇日期和聚會
+        </h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">點名日期</label>
+            <input type="date" id="attendance-date" class="w-full border-2 border-gray-300 p-3 rounded-lg text-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">選擇聚會</label>
+            <select id="event-select" class="w-full border-2 border-gray-300 p-3 rounded-lg text-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+              <option value="">請選擇聚會...</option>
+            </select>
+          </div>
+          <div class="flex items-end">
+            <button id="load-attendance-btn" class="btn-primary w-full text-white px-6 py-3 rounded-lg font-semibold text-lg">
+              <i class="fas fa-users mr-2"></i>載入名單
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 步驟 2: 點名列表 -->
+      <div id="attendance-section" class="hidden">
+        <div class="mb-4 p-6 bg-gradient-to-r from-green-50 to-emerald-50 rounded-xl">
+          <h2 class="text-xl font-bold mb-2 text-gray-800 flex items-center">
+            <span class="bg-green-500 text-white rounded-full w-8 h-8 flex items-center justify-center mr-3">2</span>
+            勾選出席會友
+          </h2>
+          <p class="text-sm text-gray-600 ml-11">請勾選今天有出席的會友</p>
+        </div>
+
+        <!-- 快速操作按鈕 -->
+        <div class="mb-4 flex space-x-3">
+          <button id="select-all-btn" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg transition-colors">
+            <i class="fas fa-check-double mr-2"></i>全選
+          </button>
+          <button id="deselect-all-btn" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg transition-colors">
+            <i class="fas fa-times mr-2"></i>全不選
+          </button>
+          <div class="flex-grow"></div>
+          <div class="bg-blue-50 px-4 py-2 rounded-lg">
+            <span class="text-sm text-gray-600">已勾選：</span>
+            <span id="checked-count" class="font-bold text-blue-600 text-lg">0</span>
+            <span class="text-sm text-gray-600">/ </span>
+            <span id="total-count" class="font-bold text-gray-700 text-lg">0</span>
+          </div>
+        </div>
+
+        <!-- 點名列表 -->
+        <div id="attendance-list" class="mb-6 max-h-96 overflow-y-auto border-2 border-gray-200 rounded-lg">
+          <!-- 動態生成的會友列表 -->
+        </div>
+
+        <!-- 儲存按鈕 -->
+        <div class="text-center mt-6">
+          <button id="save-attendance-btn" class="btn-success text-white px-12 py-4 rounded-lg font-bold text-xl shadow-lg">
+            <i class="fas fa-save mr-3"></i>儲存點名記錄
+          </button>
+        </div>
+      </div>
+
+      <!-- 空狀態提示 -->
+      <div id="empty-state" class="text-center py-12">
+        <i class="fas fa-arrow-up text-gray-300 text-6xl mb-4"></i>
+        <p class="text-gray-400 text-lg">請先選擇日期和聚會，然後點擊「載入名單」</p>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    // --- 全域變數 ---
+    let currentUser = null;
+
+    // --- 初始化 ---
+    document.addEventListener('DOMContentLoaded', function() {
+      document.getElementById('loading-overlay').style.display = 'flex';
+
+      console.log('🚀 純點名模式初始化，呼叫 getUserInfo...');
+
+      google.script.run
+        .withSuccessHandler(function(user) {
+            console.log('✅ getUserInfo 回應成功');
+            console.log('使用者資料:', user);
+            initializeUI(user);
+        })
+        .withFailureHandler(function(error) {
+            console.error('❌ getUserInfo 呼叫失敗:', error);
+            alert('無法取得使用者資訊：' + error.message);
+            document.getElementById('loading-overlay').style.display = 'none';
+        })
+        .getUserInfo();
+    });
+
+    /**
+     * 初始化使用者介面
+     */
+    function initializeUI(user) {
+      console.log('📋 initializeUI 收到的 user:', user);
+
+      currentUser = user;
+      document.getElementById('loading-overlay').style.display = 'none';
+      document.getElementById('app-container').classList.remove('hidden');
+
+      if (!user || !user.email) {
+        console.error('❌ user 是 null 或無效');
+        alert('您的帳號未被授權使用本系統，請聯繫管理員。');
+        return;
+      }
+
+      console.log('✅ 使用者驗證成功:', user.name, user.role);
+
+      document.getElementById('user-name-display').textContent = user.name;
+
+      // 載入聚會列表
+      loadEvents();
+
+      // 設定今天的日期
+      document.getElementById('attendance-date').valueAsDate = new Date();
+
+      // 綁定事件
+      bindEvents();
+    }
+
+    /**
+     * 載入聚會列表
+     */
+    function loadEvents() {
+      showLoading();
+      google.script.run
+        .withSuccessHandler(populateEventsDropdown)
+        .withFailureHandler(showError)
+        .getEvents();
+    }
+
+    /**
+     * 填充聚會下拉選單
+     */
+    function populateEventsDropdown(eventsString) {
+      const events = parseJsonString(eventsString, 'populateEventsDropdown');
+
+      const select = document.getElementById('event-select');
+      select.innerHTML = '<option value="">請選擇聚會...</option>';
+      events.forEach(event => {
+        const option = document.createElement('option');
+        option.value = event['聚會ID'];
+        option.textContent = event['聚會名稱'];
+        select.appendChild(option);
+      });
+      hideLoading();
+    }
+
+    /**
+     * 綁定所有事件監聽器
+     */
+    function bindEvents() {
+      // 載入名單按鈕
+      document.getElementById('load-attendance-btn').addEventListener('click', loadAttendanceList);
+
+      // 全選/全不選按鈕
+      document.getElementById('select-all-btn').addEventListener('click', () => {
+        document.querySelectorAll('.attendance-checkbox').forEach(cb => cb.checked = true);
+        updateCheckedCount();
+      });
+
+      document.getElementById('deselect-all-btn').addEventListener('click', () => {
+        document.querySelectorAll('.attendance-checkbox').forEach(cb => cb.checked = false);
+        updateCheckedCount();
+      });
+
+      // 儲存按鈕
+      document.getElementById('save-attendance-btn').addEventListener('click', saveAttendance);
+    }
+
+    /**
+     * 載入點名名單
+     */
+    function loadAttendanceList() {
+      const eventId = document.getElementById('event-select').value;
+      if(!eventId) {
+          alert('請先選擇聚會');
+          return;
+      }
+      showLoading();
+      google.script.run
+          .withSuccessHandler(renderAttendanceList)
+          .withFailureHandler(showError)
+          .getMembers();
+    }
+
+    /**
+     * 渲染點名列表
+     */
+    function renderAttendanceList(membersString) {
+      const members = parseJsonString(membersString, 'renderAttendanceList');
+
+      const listDiv = document.getElementById('attendance-list');
+      listDiv.innerHTML = '';
+
+      if(members.length === 0) {
+          listDiv.innerHTML = '<p class="text-gray-500 p-6 text-center">沒有可點名的會友。</p>';
+          hideLoading();
+          return;
+      }
+
+      const table = document.createElement('table');
+      table.className = 'w-full';
+      table.innerHTML = `
+        <thead class="bg-gradient-to-r from-gray-100 to-gray-200 sticky top-0">
+            <tr>
+                <th class="p-4 text-left text-lg font-semibold text-gray-700">姓名</th>
+                <th class="p-4 text-left text-lg font-semibold text-gray-700">小組</th>
+                <th class="p-4 text-center text-lg font-semibold text-gray-700">出席</th>
+            </tr>
+        </thead>
+        <tbody></tbody>`;
+
+      const tbody = table.querySelector('tbody');
+      members.forEach((member, index) => {
+        const row = document.createElement('tr');
+        row.className = 'member-row border-b';
+        row.innerHTML = `
+          <td class="p-4 text-lg font-medium text-gray-800">${member['姓名']}</td>
+          <td class="p-4 text-lg text-gray-600">${member['歸屬小組'] || '-'}</td>
+          <td class="p-4 text-center">
+            <input type="checkbox"
+                   class="attendance-checkbox"
+                   data-member-id="${member['會友ID']}"
+                   onchange="updateCheckedCount()">
+          </td>
+        `;
+        tbody.appendChild(row);
+      });
+
+      listDiv.appendChild(table);
+
+      // 顯示點名區域，隱藏空狀態
+      document.getElementById('attendance-section').classList.remove('hidden');
+      document.getElementById('empty-state').classList.add('hidden');
+
+      // 更新計數
+      document.getElementById('total-count').textContent = members.length;
+      document.getElementById('checked-count').textContent = '0';
+
+      hideLoading();
+    }
+
+    /**
+     * 更新已勾選計數
+     */
+    function updateCheckedCount() {
+      const checked = document.querySelectorAll('.attendance-checkbox:checked').length;
+      document.getElementById('checked-count').textContent = checked;
+    }
+
+    /**
+     * 儲存點名記錄
+     */
+    function saveAttendance() {
+      const date = document.getElementById('attendance-date').value;
+      const eventId = document.getElementById('event-select').value;
+
+      if (!date || !eventId) {
+        alert('請確認已選擇日期和聚會');
+        return;
+      }
+
+      const checkboxes = document.querySelectorAll('.attendance-checkbox');
+      const statuses = {};
+
+      checkboxes.forEach(cb => {
+          const memberId = cb.dataset.memberId;
+          statuses[memberId] = cb.checked ? '出席' : '缺席';
+      });
+
+      const attendanceData = { date, eventId, statuses };
+
+      showLoading();
+      google.script.run
+          .withSuccessHandler(result => {
+              hideLoading();
+              alert(result.message);
+              if(result.success) {
+                  // 清空列表
+                  document.getElementById('attendance-list').innerHTML = '';
+                  document.getElementById('attendance-section').classList.add('hidden');
+                  document.getElementById('empty-state').classList.remove('hidden');
+                  // 重置選單
+                  document.getElementById('event-select').value = '';
+              }
+          })
+          .withFailureHandler(showError)
+          .saveAttendance(attendanceData);
+    }
+
+    /**
+     * JSON 解析輔助函數
+     */
+    function parseJsonString(dataReceived, funcName = 'unknown') {
+        console.log(`[${funcName}] 原始接收資料:`, dataReceived);
+        console.log(`[${funcName}] 資料型別:`, typeof dataReceived);
+
+        if (dataReceived === null) {
+            console.error(`[${funcName}] ❌ 後端回傳 null`);
+            return [];
+        }
+
+        if (typeof dataReceived !== 'string') {
+            if (Array.isArray(dataReceived)) {
+                return dataReceived;
+            }
+            console.error(`[${funcName}] ❌ 資料格式錯誤`);
+            return [];
+        }
+
+        try {
+            const parsedData = JSON.parse(dataReceived);
+            if (!Array.isArray(parsedData)) {
+                 console.error(`[${funcName}] ❌ JSON 解析後不是陣列`);
+                 return [];
+            }
+            return parsedData;
+        } catch (e) {
+            console.error(`[${funcName}] ❌ JSON 解析失敗:`, e);
+            return [];
+        }
+    }
+
+    /**
+     * 顯示載入動畫
+     */
+    function showLoading() {
+      document.getElementById('loading-overlay').style.display = 'flex';
+    }
+
+    /**
+     * 隱藏載入動畫
+     */
+    function hideLoading() {
+      document.getElementById('loading-overlay').style.display = 'none';
+    }
+
+    /**
+     * 顯示錯誤訊息
+     */
+    function showError(error) {
+      hideLoading();
+      alert('發生錯誤：' + error.message);
+      console.error(error);
+    }
+
+  </script>
+</body>
+</html>
