@@ -3,11 +3,13 @@
 <head>
   <base target="_top">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>教會點名暨會友關懷系統 v2.0</title>
+  <title>教會點名暨會友關懷系統 v2.1</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <!-- Chart.js for Dashboard -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
   
   <style>
     /* 基本樣式與動畫 */
@@ -92,6 +94,7 @@
           <div class="text-2xl font-bold mb-4">
               <i class="fa-solid fa-church"></i>
           </div>
+          <a href="#" id="nav-dashboard" class="sidebar-icon p-3 rounded-lg" title="儀表板"><i class="fas fa-tachometer-alt fa-lg"></i></a>
           <a href="#" id="nav-attendance" class="sidebar-icon p-3 rounded-lg" title="聚會點名"><i class="fas fa-check-square fa-lg"></i></a>
           <a href="#" id="nav-members" class="sidebar-icon p-3 rounded-lg" title="會友管理"><i class="fas fa-users fa-lg"></i></a>
           <a href="#" id="nav-reports" class="sidebar-icon p-3 rounded-lg" title="報表統計"><i class="fas fa-chart-bar fa-lg"></i></a>
@@ -104,7 +107,51 @@
 
       <!-- Main Content -->
       <main class="flex-1 p-6 overflow-auto">
-        
+
+        <!-- [v2.1] View: 儀表板 -->
+        <div id="view-dashboard" class="view">
+          <div class="flex justify-between items-center mb-6">
+            <h1 class="text-3xl font-bold text-gray-800">聚會出席儀表板</h1>
+            <button id="refresh-dashboard-btn" class="bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600">
+              <i class="fas fa-sync-alt mr-2"></i>重新整理
+            </button>
+          </div>
+
+          <!-- 最新聚會出席卡片 -->
+          <div class="mb-6">
+            <h2 class="text-xl font-semibold mb-4 text-gray-700">最新聚會出席情況</h2>
+            <div id="latest-events-cards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <!-- 動態生成卡片 -->
+            </div>
+          </div>
+
+          <!-- 圖表區域 -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+            <!-- 每月趨勢圖 -->
+            <div class="bg-white p-6 rounded-lg shadow-md">
+              <h3 class="text-lg font-semibold mb-4 text-gray-700">每月出席趨勢</h3>
+              <canvas id="monthly-chart"></canvas>
+            </div>
+
+            <!-- 每季趨勢圖 -->
+            <div class="bg-white p-6 rounded-lg shadow-md">
+              <h3 class="text-lg font-semibold mb-4 text-gray-700">每季出席趨勢</h3>
+              <canvas id="quarterly-chart"></canvas>
+            </div>
+          </div>
+
+          <!-- 聚會歷史趨勢 -->
+          <div class="bg-white p-6 rounded-lg shadow-md">
+            <div class="flex justify-between items-center mb-4">
+              <h3 class="text-lg font-semibold text-gray-700">聚會歷史趨勢</h3>
+              <select id="event-history-select" class="border p-2 rounded-md">
+                <option value="">選擇聚會查看趨勢...</option>
+              </select>
+            </div>
+            <canvas id="event-history-chart"></canvas>
+          </div>
+        </div>
+
         <!-- View: 聚會點名 -->
         <div id="view-attendance" class="view">
           <h1 class="text-2xl font-bold mb-4">聚會點名</h1>
@@ -368,6 +415,10 @@
     let eventsCache = [];
     let currentMemberId = null; // [v2.0]
     let currentMemberDetails = null; // [v2.0]
+    let dashboardData = null; // [v2.1]
+    let monthlyChart = null; // [v2.1]
+    let quarterlyChart = null; // [v2.1]
+    let eventHistoryChart = null; // [v2.1]
 
     // --- 初始化 ---
     document.addEventListener('DOMContentLoaded', function() {
@@ -448,6 +499,7 @@
      */
     function bindNavEvents() {
         const navLinks = {
+            'nav-dashboard': () => loadDashboardView(),
             'nav-attendance': () => loadAttendanceView(),
             'nav-members': () => loadMembersView(),
             'nav-reports': () => loadReportsView(),
@@ -1189,6 +1241,340 @@
             .deleteEvent(eventId);
     }
 
+
+    // --- [v2.1] 儀表板功能 ---
+
+    /**
+     * [v2.1] 載入儀表板視圖
+     */
+    function loadDashboardView() {
+        showView('dashboard');
+        showLoading();
+
+        console.log('[v2.1] 開始載入儀表板數據...');
+
+        // 載入儀表板統計數據
+        google.script.run
+            .withSuccessHandler(function(dataString) {
+                console.log('[v2.1] getDashboardStats 回應成功');
+                const data = parseJsonString(dataString, 'loadDashboardView');
+
+                if (data && data.success) {
+                    dashboardData = data;
+                    renderDashboard(data);
+                } else {
+                    alert('載入儀表板數據失敗: ' + (data ? data.message : '未知錯誤'));
+                    hideLoading();
+                }
+            })
+            .withFailureHandler(function(error) {
+                console.error('[v2.1] getDashboardStats 失敗:', error);
+                showError(error);
+            })
+            .getDashboardStats();
+
+        // 載入聚會列表用於歷史趨勢選擇
+        google.script.run
+            .withSuccessHandler(function(eventsString) {
+                const events = parseJsonString(eventsString, 'loadDashboardView-Events');
+                populateEventHistorySelect(events);
+            })
+            .withFailureHandler(showError)
+            .getEvents();
+    }
+
+    /**
+     * [v2.1] 渲染儀表板內容
+     */
+    function renderDashboard(data) {
+        console.log('[v2.1] 渲染儀表板:', data);
+
+        // 1. 渲染最新聚會卡片
+        renderLatestEventsCards(data.latestEvents || []);
+
+        // 2. 渲染每月趨勢圖
+        renderMonthlyChart(data.monthlyStats || []);
+
+        // 3. 渲染每季趨勢圖
+        renderQuarterlyChart(data.quarterlyStats || []);
+
+        hideLoading();
+    }
+
+    /**
+     * [v2.1] 渲染最新聚會出席卡片
+     */
+    function renderLatestEventsCards(latestEvents) {
+        const container = document.getElementById('latest-events-cards');
+
+        if (!latestEvents || latestEvents.length === 0) {
+            container.innerHTML = '<p class="text-gray-500 col-span-3">目前沒有聚會數據</p>';
+            return;
+        }
+
+        container.innerHTML = latestEvents.map(event => {
+            const isIncrease = event.changePercent > 0;
+            const isDecrease = event.changePercent < 0;
+            const changeColor = isIncrease ? 'text-green-600' : (isDecrease ? 'text-red-600' : 'text-gray-600');
+            const changeIcon = isIncrease ? 'fa-arrow-up' : (isDecrease ? 'fa-arrow-down' : 'fa-minus');
+            const changeBg = isIncrease ? 'bg-green-50' : (isDecrease ? 'bg-red-50' : 'bg-gray-50');
+
+            return `
+                <div class="bg-white p-6 rounded-lg shadow-md hover:shadow-lg transition-shadow">
+                    <div class="flex justify-between items-start mb-3">
+                        <h3 class="text-lg font-semibold text-gray-800">${event.eventName}</h3>
+                        <span class="text-sm text-gray-500">${event.date}</span>
+                    </div>
+
+                    <div class="mb-4">
+                        <div class="text-3xl font-bold text-blue-600 mb-1">${event.attendanceCount} 人</div>
+                        <div class="text-sm text-gray-500">實到人數</div>
+                    </div>
+
+                    ${event.previousDate ? `
+                        <div class="${changeBg} p-3 rounded-md">
+                            <div class="flex items-center justify-between">
+                                <span class="text-sm text-gray-600">與前一場相比</span>
+                                <div class="${changeColor} font-semibold flex items-center">
+                                    <i class="fas ${changeIcon} mr-1"></i>
+                                    ${Math.abs(event.changePercent)}%
+                                </div>
+                            </div>
+                            <div class="text-xs text-gray-500 mt-1">
+                                前次 (${event.previousDate}): ${event.previousCount} 人
+                                ${event.changeCount !== 0 ? `(${event.changeCount > 0 ? '+' : ''}${event.changeCount}人)` : ''}
+                            </div>
+                        </div>
+                    ` : `
+                        <div class="bg-gray-50 p-3 rounded-md">
+                            <span class="text-sm text-gray-500">首次聚會記錄</span>
+                        </div>
+                    `}
+                </div>
+            `;
+        }).join('');
+    }
+
+    /**
+     * [v2.1] 渲染每月趨勢圖
+     */
+    function renderMonthlyChart(monthlyStats) {
+        const ctx = document.getElementById('monthly-chart');
+
+        if (monthlyChart) {
+            monthlyChart.destroy();
+        }
+
+        if (!monthlyStats || monthlyStats.length === 0) {
+            ctx.getContext('2d').fillText('暫無數據', 10, 50);
+            return;
+        }
+
+        monthlyChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: monthlyStats.map(s => s.month),
+                datasets: [{
+                    label: '總出席人數',
+                    data: monthlyStats.map(s => s.totalAttendance),
+                    borderColor: 'rgb(59, 130, 246)',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    tension: 0.4,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top'
+                    },
+                    tooltip: {
+                        callbacks: {
+                            afterLabel: function(context) {
+                                const index = context.dataIndex;
+                                const eventCount = monthlyStats[index].eventCount;
+                                return `聚會次數: ${eventCount}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            precision: 0
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * [v2.1] 渲染每季趨勢圖
+     */
+    function renderQuarterlyChart(quarterlyStats) {
+        const ctx = document.getElementById('quarterly-chart');
+
+        if (quarterlyChart) {
+            quarterlyChart.destroy();
+        }
+
+        if (!quarterlyStats || quarterlyStats.length === 0) {
+            ctx.getContext('2d').fillText('暫無數據', 10, 50);
+            return;
+        }
+
+        quarterlyChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: quarterlyStats.map(s => s.quarter),
+                datasets: [{
+                    label: '總出席人數',
+                    data: quarterlyStats.map(s => s.totalAttendance),
+                    backgroundColor: 'rgba(16, 185, 129, 0.6)',
+                    borderColor: 'rgb(16, 185, 129)',
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top'
+                    },
+                    tooltip: {
+                        callbacks: {
+                            afterLabel: function(context) {
+                                const index = context.dataIndex;
+                                const eventCount = quarterlyStats[index].eventCount;
+                                return `聚會次數: ${eventCount}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            precision: 0
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * [v2.1] 填充聚會歷史趨勢選擇器
+     */
+    function populateEventHistorySelect(events) {
+        const select = document.getElementById('event-history-select');
+        select.innerHTML = '<option value="">選擇聚會查看趨勢...</option>';
+
+        if (Array.isArray(events)) {
+            events.forEach(event => {
+                select.innerHTML += `<option value="${event['聚會ID']}">${event['聚會名稱']}</option>`;
+            });
+        }
+    }
+
+    /**
+     * [v2.1] 渲染聚會歷史趨勢圖
+     */
+    function renderEventHistoryChart(historyData) {
+        const ctx = document.getElementById('event-history-chart');
+
+        if (eventHistoryChart) {
+            eventHistoryChart.destroy();
+        }
+
+        if (!historyData || historyData.length === 0) {
+            const context = ctx.getContext('2d');
+            context.clearRect(0, 0, ctx.width, ctx.height);
+            context.font = '14px Arial';
+            context.fillStyle = '#9CA3AF';
+            context.textAlign = 'center';
+            context.fillText('請選擇聚會查看歷史趨勢', ctx.width / 2, ctx.height / 2);
+            return;
+        }
+
+        eventHistoryChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: historyData.map(h => h.date),
+                datasets: [{
+                    label: '出席人數',
+                    data: historyData.map(h => h.attendanceCount),
+                    borderColor: 'rgb(239, 68, 68)',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    tension: 0.4,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top'
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            precision: 0
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // [v2.1] 儀表板事件監聽器
+    document.addEventListener('DOMContentLoaded', function() {
+        // 重新整理按鈕
+        const refreshBtn = document.getElementById('refresh-dashboard-btn');
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', () => {
+                loadDashboardView();
+            });
+        }
+
+        // 聚會歷史選擇
+        const eventHistorySelect = document.getElementById('event-history-select');
+        if (eventHistorySelect) {
+            eventHistorySelect.addEventListener('change', (e) => {
+                const eventId = e.target.value;
+                if (!eventId) {
+                    renderEventHistoryChart([]);
+                    return;
+                }
+
+                showLoading();
+                google.script.run
+                    .withSuccessHandler(function(dataString) {
+                        const data = parseJsonString(dataString, 'getEventAttendanceHistory');
+                        hideLoading();
+
+                        if (data && data.success) {
+                            renderEventHistoryChart(data.history || []);
+                        } else {
+                            alert('載入聚會歷史失敗: ' + (data ? data.message : '未知錯誤'));
+                        }
+                    })
+                    .withFailureHandler(showError)
+                    .getEventAttendanceHistory(eventId, 20);
+            });
+        }
+    });
 
     // --- 通用輔助函式 ---
     function showLoading() {
